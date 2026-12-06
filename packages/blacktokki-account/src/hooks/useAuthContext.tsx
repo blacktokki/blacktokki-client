@@ -69,6 +69,11 @@ const AuthContext = createContext<{
 });
 
 const authReducer = (initialState: AuthState, action: AuthAction) => {
+  if (
+    initialState.request &&
+    ['LOGIN_REQUEST', 'OAUTH_REQUEST', 'LOGIN_GUEST'].includes(action.type)
+  )
+    return initialState;
   switch (action.type) {
     case 'LOGIN_REQUEST':
       return {
@@ -213,7 +218,15 @@ export const AuthProvider = ({
           })
           .catch((data) => {
             dispatch({ type: 'LOGIN_FAILED' });
-            setError(data.response?.data?.message);
+            const messages: Record<number, string> = {
+              0: 'Network error. Please try again.',
+              401: 'Unregistered user or incorrect password.',
+              403: 'Access denied.',
+            };
+            setError(
+              messages[(data.error ?? data).response?.status ?? 0] ??
+                'Authentication is temporarily unavailable.'
+            );
           });
       } else if (authState.user && authState.request?.type === 'logout') {
         logout(authState.request.resetOtp).then((success) =>

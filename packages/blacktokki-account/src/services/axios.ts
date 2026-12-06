@@ -3,15 +3,10 @@ import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios';
 
 const API_URL = 'https://blacktokki.kro.kr';
 
-const needRefresh = (response: AxiosResponse<any, any>) => {
-  if (response.config.url?.includes('/api/v1/user/token/refresh/')) {
-    return false;
-  }
+const needRefresh = (response?: AxiosResponse<any, any>) => {
   return (
-    (response.config.url === '/api/v1/user/?self=true' &&
-      response.request.responseURL.endsWith('account/login')) ||
-    response.status === 401 ||
-    response.status === 403
+    (response?.status === 401 || response?.status === 403) &&
+    !/\/(login|logout|api\/v1\/user\/(google|token\/refresh))\/?$/.test(response.config.url ?? '')
   );
 };
 
@@ -26,14 +21,7 @@ export const axiosCreate = (service: string) => {
   };
   const _axios = axios.create(defaultOption);
   _axios.interceptors.response.use(
-    async (response: AxiosResponse<any, any>) => {
-      if (needRefresh(response)) {
-        await refreshToken();
-        // eslint-disable-next-line no-throw-literal
-        throw { response };
-      }
-      return response;
-    },
+    (response) => response,
     async (error: any) => {
       if (needRefresh(error.response)) {
         await refreshToken();
@@ -52,7 +40,7 @@ export const refreshToken = async (resetRoles?: boolean) => {
   if (token) {
     try {
       const r = await account.post(
-        '/api/v1/user/token/refresh/',
+        '/api/v1/user/token/refresh',
         { token, resetRoles },
         { headers: { Authorization: '' } }
       );

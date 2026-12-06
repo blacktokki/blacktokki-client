@@ -138,6 +138,10 @@
   "PRIVATE_NOTE": "프라이빗 노트",
   "WORKSPACE": "워크스페이스",
   "PRIVATE_WORKSPACE": "프라이빗 워크스페이스",
+  "Unregistered user or incorrect password.": "아이디 또는 비밀번호를 확인하세요.",
+  "Access denied.": "접근 권한이 없습니다.",
+  "Authentication is temporarily unavailable.": "일시적으로 인증할 수 없습니다. 잠시 후 다시 시도하세요.",
+  "Network error. Please try again.": "네트워크 연결을 확인한 뒤 다시 시도하세요.",
 
   "/* Extension Only": "*/",
   "* Extension Settings": "* 확장 기능 설정",

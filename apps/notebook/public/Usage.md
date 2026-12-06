@@ -98,6 +98,7 @@ An environment where you can organize the app's features into distinct 'Notebook
   * Notebook types that allow you to hide sensitive information when viewing notes in public spaces or sharing your screen.
   * **Unified Private Mode Toggle:** Once Notebook Mode is selected, you can lock/unlock all private notebooks at once using the Private Mode (On/Off) toggle.
   * **Enhanced Security (OTP):** By enabling 'Require OTP for Private Mode', the system will prompt for an OTP via a secure modal whenever you enter the mode or attempt to disable this security setting.
+  * **Login attempt limits:** After five consecutive password failures, login is temporarily limited. Wait 15 minutes after your last password attempt before trying again; requests made while blocked do not extend this period.
   * **Auto-unlock Timer:** If the 'Auto-unlock (10 mins)' option is enabled, Private Mode will automatically turn off after 10 minutes of inactivity to ensure your data remains secure.
   * If you attempt to access a hidden notebook directly (e.g., via URL) while the mode is **Off**, a warning message will appear, and the content will remain hidden.
 

@@ -43,6 +43,7 @@ export async function templateLinkParams(
   };
 }
 
+/** Resolve former folder-scoped links to the single merged template with the same body. */
 export async function resolveTemplateLink(
   templates: TemplateCandidate[],
   params: TemplateNavigationParams,
@@ -51,13 +52,14 @@ export async function resolveTemplateLink(
   const candidates = await Promise.all(
     templates.map(async (template) => {
       const link = await templateLinkParams(template, notebookRoots);
-      return link.template === params.template.toLowerCase() &&
-        link.group === params.group.toLowerCase()
-        ? template
-        : undefined;
+      return { template, link };
     })
   );
-  return candidates.find((template) => template !== undefined);
+  const matching = candidates.filter(({ link }) => link.template === params.template.toLowerCase());
+  return (
+    matching.find(({ link }) => link.group === params.group.toLowerCase())?.template ||
+    (matching.length === 1 ? matching[0].template : undefined)
+  );
 }
 
 /** Only scalar checksums are accepted from restored navigation state or a deep link. */

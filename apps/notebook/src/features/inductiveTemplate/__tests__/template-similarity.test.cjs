@@ -64,6 +64,10 @@ test('similarity ignores source paths, candidate names, placeholder names and se
   };
   assert.equal(templateSimilarity(a, b, render), 1);
   assert.equal(templateSimilarity(b, a, render), 1);
+  assert.notEqual(a.markdown, b.markdown);
+  const groups = groupSimilarTemplates([a, b], render);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].templates.length, 2);
 });
 
 test('ancestry, table columns and list types remain part of structural similarity', () => {
@@ -252,7 +256,7 @@ test('similarity grouping compares inferred templates after automatic discovery'
   assert.doesNotMatch(JSON.stringify(groups), /secret|confidential/);
 });
 
-test('identical bodies separated by top-level source folders remain distinct in a flat similarity group', () => {
+test('identical bodies across folders appear as one standalone template', () => {
   const { discoverTemplates } = loadTs('discovery.ts', {
     './inference': inference,
     './titleGrouping': loadTs('titleGrouping.ts'),
@@ -267,11 +271,11 @@ test('identical bodies separated by top-level source folders remain distinct in 
   );
   const groups = groupSimilarTemplates(templates, render);
   assert.equal(groups.length, 1);
-  assert.equal(groups[0].similarity, 1);
-  assert.equal(groups[0].templates.length, 2);
+  assert.equal(groups[0].similarity, null);
+  assert.equal(groups[0].templates.length, 1);
   assert.deepEqual(
     new Set(groups[0].templates.map((template) => template.name)),
-    new Set(['Agenda · Actions', 'Agenda · Actions (2)'])
+    new Set(['Agenda · Actions'])
   );
   assert.deepEqual(
     new Set(groups[0].templates.flatMap((template) => template.sourceTitles)),

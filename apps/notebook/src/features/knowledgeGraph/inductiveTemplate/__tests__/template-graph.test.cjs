@@ -296,6 +296,8 @@ test('graph discovery uses the same whole-note templates as the catalog without 
   const sources = [
     { title: 'Notes/One', description: '<h2>Agenda</h2><h2>Actions</h2>' },
     { title: 'Notes/Two', description: '<h2>Agenda</h2><h2>Actions</h2>' },
+    { title: 'Archive/One', description: '<h2>Agenda</h2><h2>Actions</h2>' },
+    { title: 'Archive/Two', description: '<h2>Agenda</h2><h2>Actions</h2>' },
     {
       title: 'Tests/One',
       description: '<h2>Plan</h2><h3>Scope</h3>' + table('One') + '<h3>Schedule</h3>',
@@ -318,7 +320,8 @@ test('graph discovery uses the same whole-note templates as the catalog without 
     'Template group'
   );
   assert.equal(augmented.nodes.filter(isTemplateGraphNode).length, 1);
-  assert.equal(augmented.edges.length, 2);
+  assert.equal(augmented.nodes.filter((node) => node.classKind === 'TEMPLATE_GROUP').length, 0);
+  assert.equal(augmented.edges.length, 4);
   assert.doesNotMatch(
     JSON.stringify(augmented.nodes.filter(isTemplateGraphNode)),
     /Private|Secret/

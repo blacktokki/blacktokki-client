@@ -55,7 +55,7 @@ test('similar-note discovery produces usable templates directly across folders a
   assert.equal(JSON.stringify(sources), snapshot);
 });
 
-test('supported top-level groups split together and use the original structural name', () => {
+test('identical bodies merge across folders and retain every source path without duplicates', () => {
   const body = '<h2>Agenda</h2><h2>Actions</h2>';
   const sources = [
     note('Teams/Weekly/Meeting 1', body),
@@ -66,30 +66,32 @@ test('supported top-level groups split together and use the original structural 
     note('Other root meeting', body),
   ];
   const before = JSON.stringify(sources);
-  const templates = discoverTemplates(sources);
-  assert.equal(templates.length, 3);
-  for (const template of templates)
-    assert.ok(titleGrouping.groupNotePaths(templateNotes(template, sources)).folders.length <= 1);
+  const templates = discoverTemplates([...sources, sources[0]]);
+  assert.equal(templates.length, 1);
+  const [template] = templates;
+  assert.equal(template.name, 'Agenda · Actions');
+  assert.equal(template.folderName, undefined);
   assert.deepEqual(
-    templates.find((template) => template.sourceTitles[0].startsWith('Teams/')).sourceTitles,
+    template.sourceTitles,
+    sources.map((source) => source.title)
+  );
+  const tree = titleGrouping.groupNotePaths(templateNotes(template, sources));
+  assert.deepEqual(
+    tree.folders.map((folder) => folder.name),
+    ['Archive', 'Teams']
+  );
+  assert.deepEqual(
+    template.sourceTitles.filter((title) => title.startsWith('Teams/')),
     ['Teams/Weekly/Meeting 1', 'Teams/Monthly/Meeting 2']
   );
   assert.deepEqual(
-    templates.find((template) => template.sourceTitles[0].startsWith('Archive/')).sourceTitles,
+    template.sourceTitles.filter((title) => title.startsWith('Archive/')),
     ['Archive/Meeting 1', 'Archive/Meeting 2']
   );
   assert.deepEqual(
-    templates.find((template) => template.sourceTitles[0] === 'Root meeting').sourceTitles,
+    tree.groups.flatMap((group) => group.notes.map((note) => note.title)),
     ['Root meeting', 'Other root meeting']
   );
-  assert.deepEqual(
-    new Set(templates.map((template) => template.name)),
-    new Set(['Agenda · Actions', 'Agenda · Actions (2)', 'Agenda · Actions (3)'])
-  );
-  assert.equal(new Set(templates.map((template) => template.markdown)).size, 1);
-  const titles = templates.flatMap((template) => template.sourceTitles);
-  assert.equal(titles.length, sources.length);
-  assert.deepEqual(new Set(titles), new Set(sources.map((source) => source.title)));
   assert.equal(JSON.stringify(sources), before);
 });
 
@@ -109,7 +111,7 @@ test('a single-note top-level group keeps the entire original template together'
   );
 });
 
-test('splitting cannot leave a single loose note behind as its own template', () => {
+test('a loose source note shares the same template as notes in multiple folders', () => {
   const body = '<h2>Agenda</h2><h2>Actions</h2>';
   const sources = ['Teams', 'Archive'].flatMap((folder) =>
     [1, 2].map((index) => note(`${folder}/Meeting ${index}`, body))
@@ -150,24 +152,22 @@ test('templates without top-level folders use their common outline and retain so
   assert.equal(titleGrouping.groupNotePaths(templateNotes(template, sources)).folders.length, 0);
 });
 
-test('notebook containers do not count as top-level groups for naming or splitting', () => {
+test('merged templates retain notebook paths while excluding containers from folder names', () => {
   const body = '<h2>Agenda</h2><h2>Actions</h2>';
   const sources = ['Teams', 'Archive'].flatMap((folder) =>
     [1, 2].map((index) => note(`Notebook/${folder}/Meeting ${index}`, body))
   );
   const templates = discoverTemplates(sources, 'Date', ['Notebook']);
-  assert.equal(templates.length, 2);
+  assert.equal(templates.length, 1);
+  assert.equal(templates[0].name, 'Agenda · Actions');
   assert.deepEqual(
-    new Set(templates.map((template) => template.name)),
-    new Set(['Agenda · Actions', 'Agenda · Actions (2)'])
+    templates[0].sourceTitles,
+    sources.map((source) => source.title)
   );
-  for (const template of templates) {
-    assert.ok(template.sourceTitles.every((title) => title.startsWith('Notebook/')));
-    assert.equal(
-      titleGrouping.groupNotePaths(templateNotes(template, sources), ['Notebook']).folders.length,
-      1
-    );
-  }
+  assert.equal(
+    titleGrouping.groupNotePaths(templateNotes(templates[0], sources), ['Notebook']).folders.length,
+    2
+  );
   const [single] = discoverTemplates(sources.slice(0, 2), 'Date', ['Notebook']);
   assert.equal(single.name, 'Teams · Agenda · Actions');
 });
@@ -318,7 +318,7 @@ test('whole-note templates do not add separate table forms from unmatched child 
   assert.doesNotMatch(templates[0].markdown, /Environment|Domain|Service|private/);
 });
 
-test('discovery retains dates, notebook-root exclusion and minimum split group sizes', () => {
+test('discovery retains dates and all source paths as folders gain notes', () => {
   const body = (date) => `<p><strong>${date}</strong></p><h2>Agenda</h2><h2>Actions</h2>`;
   const sources = [
     note('Notebook/Teams/One', body('05-25 월')),
@@ -339,9 +339,12 @@ test('discovery retains dates, notebook-root exclusion and minimum split group s
   const expandedTemplates = discoverTemplates(expanded, '날짜', ['Notebook']);
   assert.deepEqual(
     expandedTemplates.map((template) => template.name),
-    ['Agenda · Actions', 'Agenda · Actions (2)']
+    ['Agenda · Actions']
   );
-  assert.ok(expandedTemplates.every((template) => template.sourceTitles.length === 2));
+  assert.deepEqual(
+    expandedTemplates[0].sourceTitles,
+    expanded.map((source) => source.title)
+  );
   const [single] = discoverTemplates(sources.slice(0, 2), '날짜', ['Notebook']);
   assert.equal(single.name, 'Teams · Agenda · Actions');
   assert.equal(JSON.stringify(sources), before);
@@ -481,7 +484,7 @@ test('long common outlines retain their final child heading in the template name
   assert.ok(template.name.length > 110);
 });
 
-test('title templates and note previews use only the separated top-level source group', () => {
+test('merged templates expose all source notes and separate title patterns for each folder', () => {
   const { discoverTitleTemplates } = loadTs('titleTemplates.ts', {
     './template': loadTs('template.ts'),
     './titleGrouping': titleGrouping,
@@ -491,19 +494,22 @@ test('title templates and note previews use only the separated top-level source 
     [1, 2].map((index) => note(`${folder}/Weekly meeting ${index}`, body))
   );
   const templates = discoverTemplates(sources);
-  assert.equal(templates.length, 2);
-  assert.equal(templates[0].markdown, templates[1].markdown);
-  for (const template of templates) {
-    const related = templateNotes(template, sources);
-    const folder = related[0].title.split('/')[0];
-    assert.equal(related.length, 2);
-    assert.ok(related.every((source) => source.title.startsWith(folder + '/')));
-    const titles = discoverTitleTemplates(related);
+  assert.equal(templates.length, 1);
+  const related = templateNotes(templates[0], sources);
+  assert.deepEqual(related, sources);
+  const titles = discoverTitleTemplates(related);
+  assert.deepEqual(
+    titles.map((title) => title.pattern),
+    ['Archive/Weekly meeting {{ Number }}', 'Teams/Weekly meeting {{ Number }}']
+  );
+  for (const title of titles) {
+    const folder = title.pattern.split('/')[0];
     assert.deepEqual(
-      titles.map((title) => title.pattern),
-      [`${folder}/Weekly meeting {{ Number }}`]
+      title.sourceTitles,
+      sources
+        .filter((source) => source.title.startsWith(folder + '/'))
+        .map((source) => source.title)
     );
-    assert.deepEqual(new Set(titles[0].sourceTitles), new Set(template.sourceTitles));
   }
 });
 

@@ -661,6 +661,60 @@ test('source cards browse folders by latest update and open original note paths'
   assert.ok(find(view(), (node) => node.props.children?.includes('No similar notes.')));
 });
 
+test('one merged template browses both source folders and opens same-named notes at their own paths', async () => {
+  const fixture = await screens();
+  const { TemplateSourcesSection } = fixture.load('screens/TemplateSourcesSection.tsx');
+  const { TemplateHeaderSection } = fixture.load('screens/TemplateHeaderSection.tsx');
+  const sources = ['Teams', 'Archive'].flatMap((folder) =>
+    ['One', 'Two'].map((name) => ({
+      title: `Book/${folder}/${name}`,
+      description: '<h2>Agenda</h2><h2>Actions</h2>',
+    }))
+  );
+  const templates = discoverTemplates(sources, 'Date', ['Book']);
+  assert.equal(templates.length, 1);
+  const opened = [];
+  const props = {
+    templateName: templates[0].name,
+    notebookRoots: ['Book'],
+    canWrite: true,
+    onPreviewTemplate: () => {},
+    onWriting: () => {},
+    onSelect: (title) => opened.push(title),
+    notes: templateNotes(templates[0], sources),
+  };
+  const view = () => fixture.render(TemplateSourcesSection, props);
+  const cards = () =>
+    find(view(), (node) => node.type === 'Suspense')
+      .props.children[0].map((node) => node.props.item)
+      .filter((item) => item.title !== undefined);
+  const header = () =>
+    fixture.render(
+      TemplateHeaderSection,
+      find(view(), (node) => node.type === 'TemplateHeaderSection').props
+    );
+  for (const folder of ['Teams', 'Archive']) {
+    assert.deepEqual(
+      cards().map((item) => item.title),
+      ['Archive', 'Teams']
+    );
+    const group = cards().find((item) => item.title === folder);
+    assert.equal(group.noteCount, 2);
+    group.onPress();
+    assert.equal(textContent(header()), `${props.templateName}/${folder}`);
+    assert.deepEqual(
+      cards().map((item) => item.title),
+      ['./One', './Two']
+    );
+    cards().forEach((item) => item.onPress());
+    titleButton(header(), props.templateName).props.onPress();
+  }
+  assert.deepEqual(
+    opened,
+    sources.map((source) => source.title)
+  );
+});
+
 test('reusing the note header preserves default parent and current-note navigation', async () => {
   const fixture = await screens();
   const pressed = [];
@@ -1758,31 +1812,34 @@ test('content checksums use SHA-256 and normalize Unicode and line endings', asy
   assert.notEqual(await templateChecksum('A\n\nB'), await templateChecksum('A\nB'));
 });
 
-test('equal bodies share a checksum but different source groups resolve independently', async () => {
+test('links from separate source folders resolve to the single merged template', async () => {
   const templates = discoverTemplates(sources);
-  assert.equal(templates.length, 2);
-  assert.equal(
-    await templateChecksum(templates[0].canonicalMarkdown),
-    await templateChecksum(templates[1].canonicalMarkdown)
+  assert.equal(templates.length, 1);
+  const [merged] = templates;
+  assert.deepEqual(
+    merged.sourceTitles,
+    sources.map((source) => source.title)
   );
-  const links = await Promise.all(templates.map((template) => templateLinkParams(template)));
-  assert.notEqual(links[0].group, links[1].group);
-  for (let index = 0; index < links.length; index++) {
-    assert.equal(await resolveTemplateLink(templates, links[index]), templates[index]);
-    assert.deepEqual(
-      await templateLinkParams({ ...templates[index], name: 'Renamed' }),
-      links[index]
-    );
+  const link = await templateLinkParams(merged);
+  assert.equal(await resolveTemplateLink(templates, link), merged);
+  assert.deepEqual(await templateLinkParams({ ...merged, name: 'Renamed' }), link);
+  const formerTemplates = ['Teams', 'Archive'].map((folder) => ({
+    ...merged,
+    sourceTitles: merged.sourceTitles.filter((title) => title.startsWith(folder + '/')),
+  }));
+  for (const former of formerTemplates) {
+    const formerLink = await templateLinkParams(former);
+    assert.equal(formerLink.template, link.template);
+    assert.notEqual(formerLink.group, link.group);
+    assert.equal(await resolveTemplateLink(templates, formerLink), merged);
+    assert.equal(await resolveTemplateLink(formerTemplates, formerLink), former);
   }
+  assert.equal(await resolveTemplateLink(formerTemplates, link), undefined);
   assert.equal(
-    await resolveTemplateLink(templates, { ...links[0], group: '0'.repeat(64) }),
+    await resolveTemplateLink(templates, { ...link, template: '0'.repeat(64) }),
     undefined
   );
-  assert.equal(
-    await resolveTemplateLink(templates, { ...links[0], template: '0'.repeat(64) }),
-    undefined
-  );
-  assert.equal(await resolveTemplateLink([], links[0]), undefined);
+  assert.equal(await resolveTemplateLink([], link), undefined);
 });
 
 test('source keys survive note additions, ordering and notebook-root aliases', async () => {

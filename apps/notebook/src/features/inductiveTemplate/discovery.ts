@@ -8,47 +8,20 @@ import {
 import { groupNotePaths, groupNoteTitles, TitleFolder } from './titleGrouping';
 import { ExampleNote, TemplateCandidate, TemplateGroup } from './types';
 
-const folderSources = (folder: TitleFolder): string[] => [
-  ...folder.groups.flatMap((group) => group.notes.map((note) => note.title)),
-  ...folder.folders.flatMap(folderSources),
-];
-
-/**
- * Split source folders only when every top-level folder has at least two examples.
- * A single loose note also keeps the candidate together, avoiding unsupported singleton templates.
- * Notebook containers are excluded by groupNotePaths. An original single-folder candidate uses
- * a folder prefix; splits retain the common structural name and body, scoped to their own sources.
- */
-function splitTemplatePaths(
+/** Prefix a single source folder while retaining all paths in one candidate per identical body. */
+function withSourceFolderName(
   template: TemplateCandidate,
   notebookRoots: string[]
-): TemplateCandidate[] {
+): TemplateCandidate {
   const tree = groupNotePaths(
     template.sourceTitles.map((title) => ({ title })),
     notebookRoots
   );
-  if (!tree.folders.length) return [template];
-  if (tree.folders.length === 1) {
-    const folderName = tree.folders[0].name;
-    return folderName === template.name
-      ? [template]
-      : [{ ...template, name: `${folderName} · ${template.name}`, folderName }];
-  }
-  const rootTitles = new Set(tree.groups.flatMap((group) => group.notes.map((note) => note.title)));
-  if (tree.folders.some((folder) => folder.count < 2) || rootTitles.size === 1) return [template];
-  const split = tree.folders.map((folder) => {
-    const titles = new Set(folderSources(folder));
-    return {
-      ...template,
-      sourceTitles: template.sourceTitles.filter((title) => titles.has(title)),
-    };
-  });
-  if (rootTitles.size)
-    split.push({
-      ...template,
-      sourceTitles: template.sourceTitles.filter((title) => rootTitles.has(title)),
-    });
-  return split;
+  if (tree.folders.length !== 1) return template;
+  const folderName = tree.folders[0].name;
+  return folderName === template.name
+    ? template
+    : { ...template, name: `${folderName} · ${template.name}`, folderName };
 }
 
 /**
@@ -60,8 +33,9 @@ function splitTemplatePaths(
  * requiring two shared headings/fields or a named table rather than title similarity alone.
  * Notes in different folders can also share a core of at least three named outer sections;
  * every member must contain the entire core, preventing weak chains of partial overlap.
- * Merge identical skeletons before splitting source folders. Name candidates from retained
- * headings at every level, deduplicating labels while preserving order and the full name.
+ * Merge identical skeletons across source folders, retaining every original path for browsing.
+ * Name candidates from retained headings at every level, deduplicating labels while preserving
+ * order and the full name.
  */
 export function discoverTemplates(
   notes: ExampleNote[],
@@ -158,7 +132,7 @@ export function discoverTemplates(
   }
   const names = new Map<string, number>();
   return [...templates.values()]
-    .flatMap((template) => splitTemplatePaths(template, notebookRoots))
+    .map((template) => withSourceFolderName(template, notebookRoots))
     .map((template) => {
       const count = (names.get(template.name) || 0) + 1;
       names.set(template.name, count);

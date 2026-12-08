@@ -2,10 +2,10 @@
   "private": true,
   "name": "blacktokki-client",
   "engines": {
-    "node": ">=20.19.4"
+    "node": ">=24.3.0"
   },
   "scripts": {
-    "postinstall": "node .agents/skills/setup.js",
+    "install:agents": "node .agents/skills/setup.js",
     "build": "yarn workspaces run build",
     "test": "yarn workspaces run test",
     "expo-blank": "yarn workspace @blacktokki/expo-blank",
@@ -23,7 +23,7 @@
     ]
   },
   "devDependencies": {
-    "@types/node": "^20.19.0"
+    "@types/node": "^24.0.0"
   },
   "resolutions": {
     "@babel/preset-env": "7.29.5",

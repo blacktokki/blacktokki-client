@@ -1,4 +1,6 @@
+import { nameGroups } from './titleGrouping';
 import { ExampleNote, TemplateBlock, TemplateDraft, TemplateGroup } from './types';
+import { extractDates } from '../timeline/TimerTag';
 
 type HtmlNode = { tag: string; text: string; children: HtmlNode[] };
 type StructureBlock = Omit<TemplateBlock, 'sources'>;
@@ -72,8 +74,8 @@ const labelKey = (label: string) => {
   return key || value;
 };
 
-/** Only a leading body heading can repeat the note name; metadata and nested table labels cannot. */
-function sourceTitleLevel(note: ExampleNote): number | undefined {
+/** Inspect a leading body title without treating metadata or table labels as document titles. */
+function sourceTitle(note: ExampleNote) {
   const firstContent = (node: HtmlNode): HtmlNode | undefined => {
     if (node.tag.startsWith('ignored:')) return;
     if (
@@ -87,62 +89,75 @@ function sourceTitleLevel(note: ExampleNote): number | undefined {
     }
     return cleanLabel(textOf(node)) ? node : undefined;
   };
-  const first = firstContent(readHtml(note.description || ''));
+  const root = readHtml(note.description || '');
+  const first = firstContent(root);
   const basename = note.title.split('/').at(-1) || note.title;
-  if (first && /^h[1-6]$/.test(first.tag) && labelKey(textOf(first)) === labelKey(basename))
-    return +first.tag[1];
+  if (!first || !/^h[1-6]$/.test(first.tag)) return;
+  const headingLabels = (node: HtmlNode): string[] =>
+    node.tag.startsWith('ignored:') || node.tag === 'table'
+      ? []
+      : /^h[1-6]$/.test(node.tag)
+        ? [node.tag + ':' + labelKey(textOf(node))]
+        : node.children.flatMap(headingLabels);
+  const headings = headingLabels(root);
+  return {
+    level: +first.tag[1],
+    label: labelKey(textOf(first)),
+    matchesName: labelKey(textOf(first)) === labelKey(basename),
+    documentTitle:
+      first.tag === 'h1' &&
+      headings.filter((heading) => heading.startsWith('h1:')).length === 1 &&
+      new Set(headings.slice(1)).size >= 2,
+  };
+}
+
+/** Varying sole H1 titles can differ from filenames; shared fixed headings remain sections. */
+function sourceTitleLevels(notes: ExampleNote[]): (number | undefined)[] {
+  const titles = notes.map(sourceTitle);
+  const counts = new Map<string, number>();
+  for (const title of titles)
+    if (title) counts.set(title.label, (counts.get(title.label) || 0) + 1);
+  return titles.map((title) =>
+    title &&
+    (title.matchesName ||
+      (title.documentTitle && notes.length >= 2 && counts.get(title.label) === 1))
+      ? title.level
+      : undefined
+  );
 }
 const tableRows = (node: HtmlNode): HtmlNode[] =>
   node.children.flatMap((child) =>
     child.tag === 'tr'
       ? [child]
       : ['thead', 'tbody', 'tfoot'].includes(child.tag)
-      ? tableRows(child)
-      : []
+        ? tableRows(child)
+        : []
   );
 const rowCells = (row: HtmlNode) =>
   row.children.filter((child) => ['td', 'th'].includes(child.tag));
 
 const weekday =
   '(?:[월화수목금토일](?:요일)?|Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?)';
-const dateSuffix = `(?:\\s*\\(?${weekday}\\)?)?`;
-const numericDate = new RegExp(
-  `^(?:(\\d{4})[-./]\\s*)?(\\d{1,2})[-./]\\s*(\\d{1,2})\\.?${dateSuffix}$`,
-  'i'
-);
-const koreanDate = new RegExp(
-  `^(?:(\\d{4})년\\s*)?(\\d{1,2})월\\s*(\\d{1,2})일${dateSuffix}$`,
-  'i'
-);
+const dateSuffix = new RegExp(`^(?:\\s*\\(?${weekday}\\)?)?$`, 'i');
 
-/** Recognize standalone calendar dates and year/month periods, including optional weekdays. */
-function isDateLabel(label: string): boolean {
+/** Use timeline dates and ranges, allowing a weekday suffix or a generated date placeholder. */
+function isDateLabel(label: string, matches = extractDates(label)): boolean {
   if (/^\{\{\s*(?:Date|날짜)(?:\s*\(\d+\))?\s*\}\}$/.test(label)) return true;
-  if (/^[1-9]\d{3}년$/.test(label)) return true;
-  const period = /^(?:[1-9]\d{3}[-./]\s*(\d{1,2})|[1-9]\d{3}년\s*(\d{1,2})월)$/.exec(label);
-  if (period) {
-    const month = +(period[1] || period[2]);
-    return month >= 1 && month <= 12;
-  }
-  const match = numericDate.exec(label) || koreanDate.exec(label);
-  if (!match) return false;
-  const year = +(match[1] || 2000);
-  const month = +match[2];
-  const day = +match[3];
-  const parsed = new Date(Date.UTC(year, month - 1, day));
-  return (
-    parsed.getUTCFullYear() === year &&
-    parsed.getUTCMonth() === month - 1 &&
-    parsed.getUTCDate() === day
+  return matches.some(
+    (match) => match.index === 0 && dateSuffix.test(label.slice(match.text.length))
   );
 }
 
 /** Extract structural labels and shapes, never example body values. */
-export function extractStructure(note: ExampleNote): StructureBlock[] {
+export function extractStructure(
+  note: ExampleNote,
+  titleLevel = sourceTitleLevels([note])[0]
+): StructureBlock[] {
   const blocks: StructureBlock[] = [];
   const headings: { level: number; id: string }[] = [];
   const occurrences = new Map<string, number>();
   const basename = note.title.split('/').at(-1) || note.title;
+  let firstHeading = true;
   const add = (block: Omit<StructureBlock, 'id'>): string => {
     const base = [block.parentId || '', block.kind, encodeURIComponent(labelKey(block.label))].join(
       '/'
@@ -159,6 +174,9 @@ export function extractStructure(note: ExampleNote): StructureBlock[] {
     if (/^h[1-6]$/.test(node.tag)) {
       const label = cleanLabel(textOf(node));
       const level = +node.tag[1];
+      const isSourceTitle = firstHeading && !container && level === titleLevel;
+      firstHeading = false;
+      if (isSourceTitle) return;
       if (!label || label.length > 180 || labelKey(label) === labelKey(basename)) return;
       if (!container) {
         while (headings.length && headings.at(-1)!.level >= level) headings.pop();
@@ -168,6 +186,7 @@ export function extractStructure(note: ExampleNote): StructureBlock[] {
       const id = add({
         kind: date ? 'date' : 'heading',
         label: date ? 'Date' : label,
+        ...(!date && /\{\{[^{}]+\}\}/.test(label) ? { headingPattern: label } : {}),
         parentId,
         level: Math.min(6, headings.length + 2),
       });
@@ -240,8 +259,8 @@ export function extractStructure(note: ExampleNote): StructureBlock[] {
           node.tag === 'ol'
             ? 'number'
             : items.some((item) => /^\[[ xX]\]/.test(cleanLabel(textOf(item))))
-            ? 'task'
-            : 'bullet';
+              ? 'task'
+              : 'bullet';
         add({ kind: 'list', label: listType, listType, parentId });
         return;
       }
@@ -252,20 +271,114 @@ export function extractStructure(note: ExampleNote): StructureBlock[] {
   return blocks;
 }
 
+/** Compare headings at the same parent and sibling position, retaining compatible child structure. */
+function noteStructures(notes: ExampleNote[], titleLevels = sourceTitleLevels(notes)) {
+  const structures = notes.map((note, index) => extractStructure(note, titleLevels[index]));
+  const levels = [
+    ...new Set(
+      structures.flatMap((blocks) => blocks.flatMap((block) => (block.level ? [block.level] : [])))
+    ),
+  ].sort();
+  for (const level of levels) {
+    type Heading = { title: string; block: StructureBlock; children: Set<string> };
+    const positions = new Map<string, Heading[]>();
+    for (const [noteIndex, blocks] of structures.entries()) {
+      const siblings = new Map<string, number>();
+      for (const block of blocks) {
+        if (block.level !== level) continue;
+        const parent = block.parentId || '';
+        const position = siblings.get(parent) || 0;
+        siblings.set(parent, position + 1);
+        if (block.kind !== 'heading' || block.headingPattern) continue;
+        const key = JSON.stringify([parent, position]);
+        const candidates = positions.get(key) || [];
+        candidates.push({
+          title: String(noteIndex),
+          block,
+          children: new Set(
+            blocks
+              .filter((child) => child.parentId === block.id)
+              .map((child) => child.kind + ':' + labelKey(child.label))
+          ),
+        });
+        positions.set(key, candidates);
+      }
+    }
+    for (const headings of positions.values()) {
+      if (headings.length < 2) continue;
+      const groups = nameGroups(
+        headings,
+        [],
+        { date: 'Date', number: 'Number', keyword: 'Keyword' },
+        {
+          getName: (heading) => heading.block.label,
+          sameStructure: (left, right) => {
+            const a = left.block.label;
+            const b = right.block.label;
+            // Existing normalization handles numbering and spacing; decoration alone is not a variable.
+            if (labelKey(a) === labelKey(b)) return true;
+            if (
+              cleanLabel(a.replace(/[^\p{L}\p{N}\s]/gu, '')) ===
+              cleanLabel(b.replace(/[^\p{L}\p{N}\s]/gu, ''))
+            )
+              return false;
+            const shared = [...left.children].filter((child) => right.children.has(child)).length;
+            const union = left.children.size + right.children.size - shared;
+            return union > 0 && shared / union >= 2 / 3;
+          },
+        }
+      );
+      for (const group of groups) {
+        if (
+          group.notes.length < 2 ||
+          new Set(group.notes.map((note) => labelKey(note.block.label))).size < 2 ||
+          !group.pattern.includes('{{')
+        )
+          continue;
+        for (const { block } of group.notes) {
+          block.label = group.pattern;
+          block.headingPattern = group.pattern;
+        }
+      }
+    }
+    // Parent IDs contain their labels, so descendants must follow each generalized heading.
+    for (const blocks of structures) {
+      const ids = new Map<string, string>();
+      const occurrences = new Map<string, number>();
+      for (const block of blocks) {
+        const oldId = block.id;
+        if (block.parentId) block.parentId = ids.get(block.parentId) || block.parentId;
+        const base = [
+          block.parentId || '',
+          block.kind,
+          encodeURIComponent(labelKey(block.label)),
+        ].join('/');
+        const occurrence = (occurrences.get(base) || 0) + 1;
+        occurrences.set(base, occurrence);
+        block.id = `${base}:${occurrence}`;
+        ids.set(oldId, block.id);
+      }
+    }
+  }
+  return structures;
+}
+
 export function inferTemplate(notes: ExampleNote[]): TemplateDraft {
   const unique = [...new Map(notes.map((note) => [note.title.normalize('NFC'), note])).values()];
   if (unique.length < 2) throw new Error('Select at least two example notes.');
   const blocks: TemplateBlock[] = [];
   const byId = new Map<string, TemplateBlock>();
   const titleSources = new Map<number, string[]>();
-  for (const note of unique) {
-    const titleLevel = sourceTitleLevel(note);
+  const titleLevels = sourceTitleLevels(unique);
+  const structures = noteStructures(unique, titleLevels);
+  for (const [noteIndex, note] of unique.entries()) {
+    const titleLevel = titleLevels[noteIndex];
     if (titleLevel !== undefined) {
       const sources = titleSources.get(titleLevel) || [];
       sources.push(note.title);
       titleSources.set(titleLevel, sources);
     }
-    const structure = extractStructure(note);
+    const structure = structures[noteIndex];
     let previous: string | undefined;
     for (let index = 0; index < structure.length; index++) {
       const item = structure[index];
@@ -360,9 +473,20 @@ export function renderTemplate(draft: TemplateDraft, ids: string[], dateLabel = 
       return `${'#'.repeat(block.level)} ${value}${nested ? '\n\n' + nested : ''}`;
     }
     if (block.kind === 'heading') {
-      const content = variable(block.label);
+      const heading = block.headingPattern
+        ? block.headingPattern
+            .split(/(\{\{[^{}]+\}\})/)
+            .map((part) => {
+              const placeholder = /^\{\{\s*(.*?)\s*\}\}$/.exec(part);
+              if (!placeholder) return escapeMarkdown(part);
+              const name = placeholder[1].replace(/\s+(?:\(\d+\)|\d+)$/, '');
+              return variable(name === 'Date' || name === '날짜' ? dateLabel : name, true);
+            })
+            .join('')
+        : label;
+      const content = variable(block.headingPattern ? 'Content' : block.label);
       const nested = (children.get(block.id) || []).map(render).filter(Boolean).join('\n\n');
-      return `${'#'.repeat(block.level || 2)} ${label}\n\n${content}${
+      return `${'#'.repeat(block.level || 2)} ${heading}\n\n${content}${
         nested ? '\n\n' + nested : ''
       }`;
     }
@@ -435,8 +559,10 @@ export function suggestTemplateGroups(notes: ExampleNote[]): TemplateGroup[] {
     title: string;
   }[] = [];
   const inverted = new Map<string, Set<number>>();
-  for (const note of notes) {
-    const structure = extractStructure(note);
+  const titleLevels = sourceTitleLevels(notes);
+  const structures = noteStructures(notes, titleLevels);
+  for (const [noteIndex, note] of notes.entries()) {
+    const structure = structures[noteIndex];
     const tokens = new Set(
       structure
         .filter((block) => ['heading', 'field', 'table', 'date'].includes(block.kind))
@@ -475,10 +601,10 @@ export function suggestTemplateGroups(notes: ExampleNote[]): TemplateGroup[] {
       const candidateScore = wholeDocument
         ? 3 + overlap
         : headingScore >= 2 / 3
-        ? 2 + headingScore
-        : rootScore >= 2 / 3
-        ? 1 + rootScore
-        : 0;
+          ? 2 + headingScore
+          : rootScore >= 2 / 3
+            ? 1 + rootScore
+            : 0;
       if (candidateScore && candidateScore >= score) {
         best = id;
         score = candidateScore;

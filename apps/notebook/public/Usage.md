@@ -217,6 +217,8 @@ If the save button is disabled, follow the message to complete required fields o
 
 `{{ Date }}` and `{{ Keyword }}` are placeholders. Fields with the same name share your input across the title and body. Empty body placeholders remain after saving. The folder path in the title determines where the new note is saved.
 
+Sections with a shared layout keep the common text in their headings and let you fill in changing dates, numbers and keywords. For example, `Weekly meeting (2026-11-25)` and `Weekly meeting (2026-12-02)` become `Weekly meeting ({{ Date }})`. Dates and ranges follow the formats recognized by Timeline.
+
 **Browse existing notes**
 
 - Choose the **grid icon (Similar notes)** to see notes using the same format. Use the view icons to switch between **cards, Kanban and Scrum**.

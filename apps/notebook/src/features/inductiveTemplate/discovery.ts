@@ -67,7 +67,7 @@ export function discoverTemplates(
       if (labels.size < 2 && !namedTable) return;
     }
     const headings = draft.blocks.filter(
-      (block) => block.kind === 'heading' && selected.has(block.id)
+      (block) => block.kind === 'heading' && !block.headingPattern && selected.has(block.id)
     );
     const name =
       [...new Set(headings.map((block) => block.label))].join(' · ') ||

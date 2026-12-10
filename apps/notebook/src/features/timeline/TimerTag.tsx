@@ -137,7 +137,7 @@ const patterns: {
   },
 ];
 
-function extractDates(input: string) {
+export function extractDates(input: string) {
   const now = new Date();
   const currentYear = now.getFullYear();
   const results: DatePattern[] = [];

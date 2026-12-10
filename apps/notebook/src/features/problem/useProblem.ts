@@ -68,15 +68,47 @@ const getReadabilityLevel = (() => {
 
 const trim = (text: string) => text.replaceAll('\n', '').replaceAll('&nbsp;', '').trim();
 
+/** Treat link-only indexes as virtual for suggestions, regardless of how they were created. */
+const isVirtual = (page: Content) =>
+  Boolean(
+    page.description &&
+    !toRaw(cleanHtml(page.description, true, true, false)).trim() &&
+    getLinks([page], true).some((link) => link.type === '_NOTELINK')
+  );
+
+/** Preserve visible text boundaries without depending on HTML source formatting. */
+const problemText = (html: string) =>
+  toRaw(
+    html
+      .replaceAll(/\r?\n/g, ' ')
+      .replaceAll(/<(code|a)\b[^>]*>\s*<\/\1>/gi, ' ')
+      .replaceAll(
+        /<\/?(?:p|div|li|ul|ol|blockquote|h[1-6]|pre|tr|table|dl|dt|dd)\b[^>]*>|<br\b[^>]*>/gi,
+        '\n$&\n'
+      )
+      .replaceAll(/<\/(?:td|th)>/gi, '$& ')
+  )
+    .split('\n')
+    .map((line) => line.trim().replace(/\s+/g, ' '))
+    .filter(Boolean)
+    .join('\n');
+
+/** Match a whole name; punctuation inside a qualified identifier is not a word boundary. */
 export const matchUnlinkedKeyword = (
   text: string,
   keyword: string,
   patterns?: Map<string, RegExp>
 ) => {
+  if (!keyword.trim()) return null;
   let pattern = patterns?.get(keyword);
   if (!pattern) {
     const escapedKeyword = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    pattern = new RegExp(`(?:^|[\\s\\p{P}])${escapedKeyword}(?=$|[\\s\\p{P}])`, 'iu');
+    const wordCharacter = '[\\p{L}\\p{N}\\p{M}_]';
+    const identifierCharacter = '[\\p{L}\\p{N}\\p{M}_/\\\\-]';
+    pattern = new RegExp(
+      `(?<!${identifierCharacter}|${wordCharacter}[.:])${escapedKeyword}(?!${identifierCharacter}|[.:]${wordCharacter})`,
+      'iu'
+    );
     patterns?.set(keyword, pattern);
   }
   return text.match(pattern);
@@ -87,15 +119,33 @@ type ProblemSource = {
   id: number;
   title: string;
   updated: string;
+  description: string | undefined;
   raw: string;
   links: (KeywordContent & { type: '_NOTELINK' })[];
   parentTitle: string | undefined;
 };
 type ProblemMatrixSource = {
   updated: string;
+  description: string | undefined;
   isReverseLink: boolean;
   isSubNote: boolean;
   hasBoard: boolean;
+};
+
+const problemLinkTitle = (link: { title: string; paragraph?: string; section?: string }) =>
+  titleFormat(link) + (link.section ? ` [${link.section}]` : '');
+
+const deduplicateUnknownLinks = <T extends { subtitles: string[] }>(records: T[]) => {
+  records.forEach((record) => {
+    const seen = new Set<string>();
+    record.subtitles = record.subtitles.filter((subtitle) => {
+      if (!subtitle.startsWith('Unknown ')) return true;
+      if (seen.has(subtitle)) return false;
+      seen.add(subtitle);
+      return true;
+    });
+  });
+  return records;
 };
 
 let problemCacheKey: string | undefined;
@@ -109,99 +159,124 @@ let problemCache: Record<
   }
 > = {};
 
-const getDataLinear = (page: Content) => {
-  const existData = problemCache[page.title];
-  if (existData?.source.updated === page.updated) {
-    return problemCache[page.title];
-  }
-  const record: ProblemItem[] = [];
-  // empty contents
-  const paragraphs = ParagraphUtil.parseHtmlToParagraphs(page.description || '');
-  const lists = paragraphs
-    .map((v) => ({ ...v, lists: findLists(v.description) }))
-    .filter((v) => v.lists.length > 0);
-  paragraphs
-    .filter(
-      (v) =>
-        v.level !== 0 &&
-        trim(ParagraphUtil.paragraphDescription(paragraphs, v.path, false)).length === 0
-    )
-    .forEach((v) =>
-      record.push([page.title, v.level === 0 ? undefined : v.path, 'Empty paragraph'])
-    );
-  lists
-    .filter(
-      (v) =>
-        v.lists.filter((v2) => v2.items.filter((v2) => trim(v2).length === 0).length > 0).length > 0
-    )
-    .forEach((v2) => record.push([page.title, v2.level === 0 ? undefined : v2.path, 'Empty list']));
+const getDataLinear = (pages: Content[], virtualTitles: ReadonlySet<string>) => {
+  const sources = pages.map((page) => {
+    const existData = problemCache[page.title];
+    if (
+      existData?.source.updated === page.updated &&
+      existData.source.description === page.description
+    ) {
+      return problemCache[page.title];
+    }
+    const record: ProblemItem[] = [];
+    // empty contents
+    const paragraphs = ParagraphUtil.parseHtmlToParagraphs(page.description || '');
+    const lists = paragraphs
+      .map((v) => ({ ...v, lists: findLists(v.description) }))
+      .filter((v) => v.lists.length > 0);
+    paragraphs
+      .filter(
+        (v) =>
+          v.level !== 0 &&
+          trim(ParagraphUtil.paragraphDescription(paragraphs, v.path, false)).length === 0
+      )
+      .forEach((v) =>
+        record.push([page.title, v.level === 0 ? undefined : v.path, 'Empty paragraph'])
+      );
+    lists
+      .filter(
+        (v) =>
+          v.lists.filter((v2) => v2.items.filter((v2) => trim(v2).length === 0).length > 0).length >
+          0
+      )
+      .forEach((v2) =>
+        record.push([page.title, v2.level === 0 ? undefined : v2.path, 'Empty list'])
+      );
 
-  // duplicate contents
-  paragraphs
-    .filter(
-      (v) =>
-        v !== paragraphs.findLast((v2) => v2.title === v.title && v2.autoSection === v.autoSection)
-    )
-    .forEach((v) =>
+    // duplicate contents
+    paragraphs
+      .filter(
+        (v) =>
+          v !==
+          paragraphs.findLast((v2) => v2.title === v.title && v2.autoSection === v.autoSection)
+      )
+      .forEach((v) =>
+        record.push([
+          page.title,
+          undefined,
+          `Duplicate paragraphs(${v.autoSection ? '(' + v.autoSection + ') ' : ''}${v.title})`,
+        ])
+      );
+    paragraphs
+      .map((v) => {
+        const sentences = problemText(
+          cleanHtml(
+            v.description.replaceAll(/<pre\b[^>]*>[\s\S]*?<\/pre>/gi, '<pre></pre>'),
+            false,
+            false,
+            true
+          )
+        )
+          .split('\n')
+          .filter((v) => v.includes(' ') && v.length > 4);
+        return {
+          ...v,
+          duplicates: sentences.filter((v2, i) => i !== sentences.lastIndexOf(v2)),
+        };
+      })
+      .forEach((v) =>
+        v.duplicates.forEach((v2) =>
+          record.push([page.title, v.level === 0 ? undefined : v.path, `Duplicate contents(${v2})`])
+        )
+      );
+    // readability
+    const readability =
+      page.description && toRaw(cleanHtml(page.description, true, true, false)).trim()
+        ? getReadabilityLevel(
+            toRaw(
+              page.description
+                .replaceAll(/<code\b[^>]*>[\s\S]*?<\/code>/gi, '<code></code>')
+                .replaceAll(/<br\s*[/]?>/gi, '\r\n')
+            )
+          )
+        : { level: 0 };
+    if (readability.level > 3.0) {
       record.push([
         page.title,
         undefined,
-        `Duplicate paragraphs(${v.autoSection ? '(' + v.autoSection + ') ' : ''}${v.title})`,
-      ])
-    );
-  paragraphs
-    .map((v) => {
-      const sentences = cleanHtml(v.description, true, true, true)
-        .split('\n')
-        .map((v2) => toRaw(v2).trim())
-        .filter((v) => v.includes(' ') && v.length > 4);
-      return {
-        ...v,
-        duplicates: sentences.filter((v2, i) => i !== sentences.lastIndexOf(v2)),
-      };
-    })
-    .forEach((v) =>
-      v.duplicates.forEach((v2) =>
-        record.push([page.title, v.level === 0 ? undefined : v.path, `Duplicate contents(${v2})`])
+        `Too high readability score: ${readability.level.toFixed(4)} > 3.0`,
+      ]);
+    }
+    const links = getLinks([page], true).filter((v) => v.type === '_NOTELINK');
+    links
+      .filter(
+        (link) =>
+          link.title === page.title &&
+          link.paragraph !== undefined &&
+          !ParagraphUtil.findParagraphByKey(paragraphs, link)
       )
-    );
-  // readability
-  const readability = page.description
-    ? getReadabilityLevel(
-        toRaw(
-          page.description
-            .replaceAll(/<code\b[^>]*>[\s\S]*?<\/code>/gi, '<code></code>')
-            .replaceAll(/<br\s*[/]?>/gi, '\r\n')
-        )
-      )
-    : { level: 0 };
-  if (readability.level > 3.0) {
-    record.push([
-      page.title,
-      undefined,
-      `Too high readability score: ${readability.level.toFixed(4)} > 3.0`,
-    ]);
-  }
-  const links = getLinks([page], true).filter((v) => v.type === '_NOTELINK');
-  links
-    .filter(
-      (link) =>
-        link.title === page.title &&
-        link.paragraph !== undefined &&
-        !ParagraphUtil.findParagraphByKey(paragraphs, link)
-    )
-    .forEach((link) =>
-      record.push([page.title, undefined, `Unknown paragraph link(${titleFormat(link)})`])
-    );
-  const splitTitle = getSplitTitle(page.title);
-  const parentTitle = page.description && splitTitle.length === 2 ? splitTitle[0] : undefined;
-  const raw = toRaw(cleanHtml(page.description || '', true, true, false));
-  problemCache[page.title] = {
-    record,
-    source: { id: page.id, title: page.title, updated: page.updated, links, parentTitle, raw },
-    matrix: {},
-  };
-  return problemCache[page.title];
+      .forEach((link) =>
+        record.push([page.title, undefined, `Unknown paragraph link(${problemLinkTitle(link)})`])
+      );
+    const splitTitle = getSplitTitle(page.title);
+    const parentTitle = page.description && splitTitle.length === 2 ? splitTitle[0] : undefined;
+    const raw = problemText(cleanHtml(page.description || '', true, true, false));
+    problemCache[page.title] = {
+      record,
+      source: {
+        id: page.id,
+        title: page.title,
+        updated: page.updated,
+        description: page.description,
+        links,
+        parentTitle,
+        raw,
+      },
+      matrix: {},
+    };
+    return problemCache[page.title];
+  });
+  return getDataWithLinkAliases(sources, virtualTitles);
 };
 
 const getDataMatrix = (
@@ -217,6 +292,7 @@ const getDataMatrix = (
   if (
     existData?.source.updated === source.updated &&
     existTarget?.matrixSource.updated === target.updated &&
+    existTarget?.matrixSource.description === target.description &&
     existTarget?.matrixSource.hasBoard === hasBoard
   ) {
     return existTarget.record;
@@ -240,7 +316,7 @@ const getDataMatrix = (
           ) === undefined
       )
       .forEach((link) => {
-        record.push([link.origin, undefined, `Unknown paragraph link(${titleFormat(link)})`]);
+        record.push([link.origin, undefined, `Unknown paragraph link(${problemLinkTitle(link)})`]);
       });
     //unlinked keyword
     const sourceName = source.title;
@@ -255,38 +331,12 @@ const getDataMatrix = (
         }
       }
     }
-    source.links
-      .filter(
-        (link) =>
-          _target.parentTitle !== link.title &&
-          link.title.toLowerCase() !== link.name.toLowerCase() && // alias link only
-          link.title !== target.title && // not self link
-          _target.links.find(
-            (v) =>
-              v.name.toLowerCase() === link.name.toLowerCase() &&
-              v.title === link.title &&
-              v.paragraph === link.paragraph &&
-              (link.section === undefined || v.section === link.section)
-          ) === undefined
-      )
-      .forEach((link) => {
-        if (_target.raw.toLowerCase().includes(link.name.toLowerCase())) {
-          const match = matchUnlinkedKeyword(_target.raw, link.name);
-          if (match) {
-            record.push([
-              target.title,
-              undefined,
-              `Unlinked note keyword: ${match[0]} => ${titleFormat(link)}(${link.origin})`,
-            ]);
-          }
-        }
-      });
     isSubNote = target.title.startsWith(source.title + '/');
     isReverseLink = _target?.links.some((l) => l.title === source.title) || false;
   } else {
     //unknown note
     links.forEach((link) => {
-      record.push([link.origin, undefined, `Unknown note link(${titleFormat(link)})`]);
+      record.push([link.origin, undefined, `Unknown note link(${problemLinkTitle(link)})`]);
     });
 
     //empty parent note
@@ -299,6 +349,7 @@ const getDataMatrix = (
     record,
     matrixSource: {
       updated: target.updated,
+      description: target.description,
       isReverseLink,
       isSubNote,
       hasBoard,
@@ -337,6 +388,66 @@ const getDataAggregate = (source: ProblemSource, boardCount: number): ProblemIte
   return aggregateRecords;
 };
 
+const getDataWithLinkAliases = (
+  sources: { record: ProblemItem[]; source: ProblemSource }[],
+  virtualTitles: ReadonlySet<string>
+) => {
+  const sourceByTitle = new Map(sources.map(({ source }) => [source.title, source]));
+  const paragraphCache = new Map<string, ReturnType<typeof ParagraphUtil.parseHtmlToParagraphs>>();
+  const aliases = new Map<string, { link: ProblemSource['links'][number]; origins: Set<string> }>();
+  sources.forEach(({ source }) =>
+    source.links.forEach((link) => {
+      if (virtualTitles.has(link.title) || link.title.toLowerCase() === link.name.toLowerCase()) {
+        return;
+      }
+      let paragraph;
+      if (link.paragraph !== undefined) {
+        let paragraphs = paragraphCache.get(link.title);
+        if (!paragraphs) {
+          paragraphs = ParagraphUtil.parseHtmlToParagraphs(
+            sourceByTitle.get(link.title)?.description || ''
+          );
+          paragraphCache.set(link.title, paragraphs);
+        }
+        paragraph = ParagraphUtil.findParagraphByKey(paragraphs, link);
+      }
+      const key = JSON.stringify([
+        link.name.toLowerCase(),
+        link.title,
+        paragraph
+          ? ['path', paragraph.path, paragraph.autoSection]
+          : [link.paragraph, link.section],
+      ]);
+      const alias = aliases.get(key);
+      if (alias) alias.origins.add(link.origin);
+      else aliases.set(key, { link, origins: new Set([link.origin]) });
+    })
+  );
+  return sources.map(({ record, source }) => {
+    const unlinked: ProblemItem[] = [];
+    aliases.forEach(({ link, origins }) => {
+      if (
+        source.parentTitle === link.title ||
+        source.title === link.title ||
+        source.links.some((v) => v.name.toLowerCase() === link.name.toLowerCase()) ||
+        !source.raw.toLowerCase().includes(link.name.toLowerCase())
+      ) {
+        return;
+      }
+      const match = matchUnlinkedKeyword(source.raw, link.name);
+      if (match) {
+        const origin = link.origin + (origins.size > 1 ? ` 외 ${origins.size - 1}` : '');
+        unlinked.push([
+          source.title,
+          undefined,
+          `Unlinked note keyword: ${match[0]} => ${problemLinkTitle(link)}(${origin})`,
+        ]);
+      }
+    });
+    return { record: [...unlinked, ...record], source };
+  });
+};
+
 export const getData = (
   userId: number,
   notebookId: number,
@@ -349,14 +460,15 @@ export const getData = (
     paragraph: string | undefined;
     subtitles: string[];
   }[] = [];
-  const cacheKey = `${userId}:${notebookId}`;
+  const virtualTitles = new Set(pages.filter(isVirtual).map((page) => page.title));
+  const editablePages = pages.filter((page) => !virtualTitles.has(page.title));
+  const cacheKey = JSON.stringify([userId, notebookId, [...virtualTitles].sort()]);
   if (cacheKey !== problemCacheKey) {
     problemCache = {};
     problemCacheKey = cacheKey;
   }
   const titleSet = new Set([...pages, ...boards].map((v) => v.title));
-  pages
-    .map(getDataLinear)
+  getDataLinear(editablePages, virtualTitles)
     .flatMap(({ record, source }) => {
       const unknownPages = source.links
         .filter((v) => !titleSet.has(v.title))
@@ -366,7 +478,7 @@ export const getData = (
       }
       const boardCount = boards.filter((b) => b.title === source.parentTitle).length;
       return [
-        ...[...pages, ...unknownPages].flatMap((target) =>
+        ...[...editablePages, ...unknownPages].flatMap((target) =>
           getDataMatrix(
             source,
             target,
@@ -389,12 +501,13 @@ export const getData = (
         records.push({ title, path, paragraph, subtitles: [subtitle] });
       }
     });
-  return records;
+  return deduplicateUnknownLinks(records);
 };
 
 /** Graph validation needs reference integrity and isolation, without the all-note keyword matrix. */
 export const getValidationData = (pages: Content[], boards: Content[]) => {
   const pageByTitle = new Map(pages.map((page) => [page.title, page]));
+  const virtualTitles = new Set(pages.filter(isVirtual).map((page) => page.title));
   const boardTitles = new Set(boards.map((board) => board.title));
   const linksByTitle = new Map(
     pages.map((page) => [
@@ -424,6 +537,7 @@ export const getValidationData = (pages: Content[], boards: Content[]) => {
     record.subtitles.push(...subtitles);
   };
   for (const page of pages) {
+    if (virtualTitles.has(page.title)) continue;
     const subtitles: string[] = [];
     const links = linksByTitle.get(page.title) ?? [];
     const splitTitle = getSplitTitle(page.title);
@@ -440,6 +554,7 @@ export const getValidationData = (pages: Content[], boards: Content[]) => {
     for (const link of links) {
       if (link.title === page.title && link.paragraph === undefined) continue;
       const target = pageByTitle.get(link.title);
+      if (virtualTitles.has(link.title)) continue;
       if (!target && boardTitles.has(link.title)) continue;
       if (!target?.description) {
         for (
@@ -447,7 +562,7 @@ export const getValidationData = (pages: Content[], boards: Content[]) => {
           occurrence < (missingTargetCounts.get(link.title) ?? 1);
           occurrence++
         ) {
-          subtitles.push(`Unknown note link(${titleFormat(link)})`);
+          subtitles.push(`Unknown note link(${problemLinkTitle(link)})`);
         }
       } else if (link.paragraph !== undefined) {
         let paragraphs = paragraphCache.get(target.title);
@@ -456,13 +571,14 @@ export const getValidationData = (pages: Content[], boards: Content[]) => {
           paragraphCache.set(target.title, paragraphs);
         }
         if (!ParagraphUtil.findParagraphByKey(paragraphs, link)) {
-          subtitles.push(`Unknown paragraph link(${titleFormat(link)})`);
+          subtitles.push(`Unknown paragraph link(${problemLinkTitle(link)})`);
         }
       }
     }
     if (
       parentTitle &&
       !boardTitles.has(parentTitle) &&
+      !virtualTitles.has(parentTitle) &&
       !pageByTitle.get(parentTitle)?.description
     ) {
       const parentSubtitles: string[] = [];
@@ -478,13 +594,13 @@ export const getValidationData = (pages: Content[], boards: Content[]) => {
     if (
       !parentTitle &&
       !referencedTitles.has(page.title) &&
-      toRaw(cleanHtml(page.description || '', true, true, false)).length > 0
+      problemText(cleanHtml(page.description || '', true, true, false)).length > 0
     ) {
       subtitles.push('Isolated note');
     }
     addSubtitles(page.title, subtitles);
   }
-  return records;
+  return deduplicateUnknownLinks(records);
 };
 
 export default (delay?: number, options?: { validationOnly?: boolean }) => {

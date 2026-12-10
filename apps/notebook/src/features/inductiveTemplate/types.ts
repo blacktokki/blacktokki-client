@@ -11,13 +11,15 @@ export type TemplateBlock = {
   columns?: string[];
   listType?: 'bullet' | 'number' | 'task';
   dateStyle?: 'plain' | 'bold';
+  /** Shared heading text with editable date, number and keyword spans. */
+  headingPattern?: string;
   sources: string[];
 };
 
 export type TemplateDraft = {
   sourceTitles: string[];
   blocks: TemplateBlock[];
-  /** A leading heading matching the source note name, kept separate from shared section IDs. */
+  /** A leading source title, kept separate from shared section IDs. */
   titleHeading?: { level: number; sources: string[] };
 };
 export type TemplateGroup = { title: string; notes: ExampleNote[] };

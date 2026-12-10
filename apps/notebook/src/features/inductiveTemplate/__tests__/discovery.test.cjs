@@ -1,6 +1,7 @@
+const markdownIt = require('markdown-it');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const markdownIt = require('markdown-it');
+
 const loadTs = require('./loadTs.cjs');
 const inference = loadTs('inference.ts');
 const titleGrouping = loadTs('titleGrouping.ts');
@@ -10,6 +11,75 @@ const { fillTemplate } = loadTs('template.ts');
 const note = (title, body) => ({
   title,
   description: '<h1>' + title.split('/').at(-1) + '</h1>' + body,
+});
+
+test('synthetic document titles and dated journal topics retain their shared nested format', () => {
+  const { renderer } = loadTs('../../../../../packages/blacktokki-editor/src/lib/markdown.ts');
+  const sources = [1, 2, 3].map((index) => ({
+    title: `journal/samples/entry__ITEM-${index}`,
+    description: renderer(
+      `---\nfixture_stats:\n  sessions: ${index}\n---\n\n` +
+        `# Journal: entry/ITEM-${index}\n\n` +
+        `## 2030-04-0${index} 관찰 기록 ${index}\n\n` +
+        'Secret summary\n\n### 관찰 내용\n\n- Confidential changes\n\n' +
+        '### 확인 결과\n\n- Confidential outcome\n\n' +
+        (index === 1 ? '### 개별 항목\n\nSecret detail' : '')
+    ),
+  }));
+  const snapshot = JSON.stringify(sources);
+  const [template] = discoverTemplates(sources, '날짜');
+  assert.ok(template);
+  assert.equal(template.name, 'journal · 관찰 내용 · 확인 결과');
+  assert.deepEqual(
+    template.sourceTitles,
+    sources.map((source) => source.title)
+  );
+  assert.match(
+    template.markdown,
+    /^# \{\{title\}\}\n\n## \{\{ 날짜 \}\} 관찰 기록 \{\{ Number \}\}/
+  );
+  assert.match(template.markdown, /### 관찰 내용[\s\S]*### 확인 결과/);
+  assert.doesNotMatch(
+    template.markdown,
+    /ITEM-|2030-|Private|Secret|Confidential|개별|fixture_stats/
+  );
+  assert.equal(
+    inference
+      .extractStructure({ title: '{{title}}', description: renderer(template.markdown) })
+      .filter((block) => block.headingPattern).length,
+    1
+  );
+  assert.equal(JSON.stringify(sources), snapshot);
+});
+
+test('different leading H1 document titles do not hide a shared outline when filenames differ', () => {
+  const sources = [1, 2].map((index) => ({
+    title: `catalog/entry-${index}`,
+    description:
+      `<h1>REF-${index} — Private subject ${index}</h1>` +
+      '<h2>Context</h2><p>Secret evidence</p><h2>Decision</h2><h2>Consequences</h2>',
+  }));
+  const [template] = discoverTemplates(sources);
+  assert.equal(template.name, 'catalog · Context · Decision · Consequences');
+  assert.match(template.markdown, /^# \{\{title\}\}/);
+  assert.doesNotMatch(template.markdown, /Private|Secret|REF-/);
+  assert.deepEqual(discoverTemplates(sources.slice(0, 1)), []);
+});
+
+test('different document titles cannot join unrelated outlines or treat several H1s as one title', () => {
+  const sources = [
+    { title: 'One', description: '<h1>First subject</h1><h2>Plan</h2><h2>Budget</h2>' },
+    { title: 'Two', description: '<h1>Second subject</h1><h2>Evidence</h2><h2>Results</h2>' },
+  ];
+  assert.deepEqual(discoverTemplates(sources), []);
+  const sections = ['First', 'Second'].map((subject, index) => ({
+    title: `File ${index}`,
+    description: `<h1>${subject} subject</h1><h2>Plan</h2><h2>Budget</h2><h1>Appendix</h1>`,
+  }));
+  assert.doesNotMatch(
+    inference.renderTemplate(inference.inferTemplate(sections), []),
+    /\{\{title\}\}/
+  );
 });
 
 test('similar-note discovery produces usable templates directly across folders and domains', () => {
@@ -305,7 +375,7 @@ test('folder core recovery cannot merge sources through a weak chain of differen
   );
 });
 
-test('whole-note templates do not add separate table forms from unmatched child sections', () => {
+test('whole-note templates retain tables inside generalized child headings without separate forms', () => {
   const table =
     '<table><tr><th>Environment</th><th>Domain</th></tr>' +
     '<tr><td>prod</td><td>https://private.example</td></tr></table>';
@@ -315,27 +385,31 @@ test('whole-note templates do not add separate table forms from unmatched child 
   const templates = discoverTemplates(sources);
   assert.equal(templates.length, 1);
   assert.equal(templates[0].name, 'Plan · Validation');
-  assert.doesNotMatch(templates[0].markdown, /Environment|Domain|Service|private/);
+  assert.match(
+    templates[0].markdown,
+    /### Service \{\{ Number \}\}[\s\S]*\| Environment \| Domain \|/
+  );
+  assert.doesNotMatch(templates[0].markdown, /private|Service [12]/);
 });
 
 test('discovery retains dates and all source paths as folders gain notes', () => {
   const body = (date) => `<p><strong>${date}</strong></p><h2>Agenda</h2><h2>Actions</h2>`;
   const sources = [
-    note('Notebook/Teams/One', body('05-25 월')),
-    note('Notebook/Teams/Two', body('06-01 월')),
-    note('Notebook/Archive/One', body('06-08 월')),
+    note('Notebook/Teams/One', body('05/25 월')),
+    note('Notebook/Teams/Two', body('06/01 월')),
+    note('Notebook/Archive/One', body('06/08 월')),
   ];
   const before = JSON.stringify(sources);
   const templates = discoverTemplates(sources, '날짜', ['Notebook']);
   assert.equal(templates.length, 1);
   assert.equal(templates[0].name, 'Agenda · Actions');
   assert.match(templates[0].markdown, /\*\*\{\{ 날짜 \}\}\*\*/);
-  assert.doesNotMatch(templates[0].markdown, /05-25|06-01|06-08/);
+  assert.doesNotMatch(templates[0].markdown, /05\/25|06\/01|06\/08/);
   assert.deepEqual(
     templates[0].sourceTitles,
     sources.map((note) => note.title)
   );
-  const expanded = [...sources, note('Notebook/Archive/Two', body('06-15 월'))];
+  const expanded = [...sources, note('Notebook/Archive/Two', body('06/15 월'))];
   const expandedTemplates = discoverTemplates(expanded, '날짜', ['Notebook']);
   assert.deepEqual(
     expandedTemplates.map((template) => template.name),
@@ -555,13 +629,13 @@ test('daily scrum discovery preserves dates between escaped HTML tables in their
     {
       title: 'Daily scrum/Week one',
       description: renderer.render(
-        `**05-25 월**\n\n${table('A')}\n\n**05-26 화**\n\n${table('A')}`
+        `**05/25 월**\n\n${table('A')}\n\n**05/26 화**\n\n${table('A')}`
       ),
     },
     {
       title: 'Daily scrum/Week two',
       description: renderer.render(
-        `**06-01 월**\n\n${table('B')}\n\n**06-02 화**\n\n${table('B')}`
+        `**06/01 월**\n\n${table('B')}\n\n**06/02 화**\n\n${table('B')}`
       ),
     },
   ];
@@ -576,16 +650,16 @@ test('daily scrum discovery preserves dates between escaped HTML tables in their
   );
   assert.doesNotMatch(
     template.markdown,
-    /05-25|05-26|06-01|06-02|Private person|Confidential work|Done/
+    /05\/25|05\/26|06\/01|06\/02|Private person|Confidential work|Done/
   );
   const filled = fillTemplate(template.markdown, {
     title: 'Week three',
-    날짜: '06-08 월',
-    '날짜 (2)': '06-09 화',
+    날짜: '06/08 월',
+    '날짜 (2)': '06/09 화',
   });
   assert.match(
     renderer.render(filled),
-    /<strong>06-08 월<\/strong>[\s\S]*<table>[\s\S]*<strong>06-09 화<\/strong>[\s\S]*<table>/
+    /<strong>06\/08 월<\/strong>[\s\S]*<table>[\s\S]*<strong>06\/09 화<\/strong>[\s\S]*<table>/
   );
 });
 

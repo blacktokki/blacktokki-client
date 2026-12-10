@@ -13,11 +13,7 @@ import {
   NotePageSection,
   pageStyles,
 } from './NoteItemSections';
-import {
-  paragraphByKey,
-  paragraphDescription,
-  parseHtmlToParagraphs,
-} from '../../components/HeaderSelectBar';
+import { ParagraphUtil } from '../../components/HeaderSelectBar';
 import { ResponsiveSearchBar, toNoteParams } from '../../components/SearchBar';
 import { useNoteViewers } from '../../hooks/useNoteStorage';
 import { useNotebookTheme } from '../../hooks/useNotebookTheme';
@@ -43,12 +39,11 @@ export const NoteViewerScreen: React.FC = () => {
   const page = viewers?.find((v) => v.key === key);
 
   const paragraphs = useMemo(
-    () => parseHtmlToParagraphs(page?.description || ''),
+    () => ParagraphUtil.parseHtmlToParagraphs(page?.description || ''),
     [page?.description]
   );
   const paragraphItem = useMemo(
-    () =>
-      paragraphs.find((v) => paragraphByKey(v, paragraph ? { paragraph, section } : { paragraph })),
+    () => ParagraphUtil.findParagraphByKey(paragraphs, { paragraph, section }),
     [paragraphs, paragraph, section]
   );
   const [description, setDescription] = useState<string>();
@@ -56,7 +51,7 @@ export const NoteViewerScreen: React.FC = () => {
     setDescription(
       paragraphItem
         ? fullParagraph
-          ? paragraphDescription(paragraphs, paragraphItem?.path, true)
+          ? ParagraphUtil.paragraphDescription(paragraphs, paragraphItem?.path, true)
           : paragraphItem?.description
         : page?.description?.trim()
     );

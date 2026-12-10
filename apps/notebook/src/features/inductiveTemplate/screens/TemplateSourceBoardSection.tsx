@@ -5,11 +5,7 @@ import React, { Suspense, useCallback, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, TouchableOpacity, View } from 'react-native';
 
 import Board from '../../../components/Board';
-import {
-  Paragraph,
-  paragraphDescription,
-  parseHtmlToParagraphs,
-} from '../../../components/HeaderSelectBar';
+import { Paragraph, ParagraphUtil } from '../../../components/HeaderSelectBar';
 import { toNoteParams } from '../../../components/SearchBar';
 import StatusCard from '../../../components/StatusCard';
 import { useCreateOrUpdatePage } from '../../../hooks/useNoteStorage';
@@ -66,14 +62,14 @@ const _getTargetDescription = (
 };
 
 const move = (page: ExampleNote, newPage: ExampleNote, path: string, newParent?: Paragraph) => {
-  const paragraphs = parseHtmlToParagraphs(page?.description || '');
+  const paragraphs = ParagraphUtil.parseHtmlToParagraphs(page?.description || '');
   const moveParagraph = paragraphs.filter((v) => v.path.startsWith(path));
   const moveParent = paragraphs.findLast(
     (v) => path.startsWith(v.path) && v.level + 1 === moveParagraph[0].level
   );
   const sourceDescription = _getSourceDescription(paragraphs, path, moveParent);
 
-  const targetParagraph = parseHtmlToParagraphs(
+  const targetParagraph = ParagraphUtil.parseHtmlToParagraphs(
     newPage.title === page.title ? sourceDescription : newPage?.description || ''
   );
   const targetDescription = _getTargetDescription(
@@ -152,7 +148,7 @@ export const TemplateSourceBoardSection: React.FC<TemplateSourceBoardProps> = Re
     const rows = useMemo(() => {
       const useScrum = option.BOARD_TYPE === 'SCRUM';
       const preDataAll = noteColumns.map((page) => {
-        const paragraphs = parseHtmlToParagraphs(page?.description || '');
+        const paragraphs = ParagraphUtil.parseHtmlToParagraphs(page?.description || '');
         return {
           page,
           paragraphs,
@@ -200,7 +196,7 @@ export const TemplateSourceBoardSection: React.FC<TemplateSourceBoardProps> = Re
                     ? undefined
                     : paragraphs.findLast((v2) => v.path.startsWith(v2.path) && v2.level < v.level)
                         ?.title,
-                  description: paragraphDescription(paragraphs, v.path, false).trim(),
+                  description: ParagraphUtil.paragraphDescription(paragraphs, v.path, false).trim(),
                   paragraph: { ...v, origin: page.title },
                 })),
             };

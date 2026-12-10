@@ -1,11 +1,16 @@
+/* eslint-env node */
 const jsYaml = require('js-yaml');
 const assert = require('node:assert/strict');
-const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { mkdirSync, mkdtempSync, readFileSync, writeFileSync } = require('node:fs');
 const Module = require('node:module');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const ts = require('typescript');
+
+const loadTs = require('../../inductiveTemplate/__tests__/loadTs.cjs');
+const { cleanId } = loadTs('../../../../../packages/blacktokki-editor/src/lib/dom.ts');
+const { ParagraphUtil } = loadTs('../../components/HeaderSelectBar.tsx');
 
 const output = mkdtempSync(path.join(tmpdir(), 'knowledge-graph-frontmatter-test-'));
 const knowledgeGraphDirectory = path.join(__dirname, '..');
@@ -49,6 +54,7 @@ Module._load = function loadKnowledgeGraphTestDependency(request, parent, isMain
   }
   if (request === '@blacktokki/editor') {
     return {
+      cleanId,
       extractHtmlLinks: (html) => state.htmlLinks.get(html) || [],
       toRaw: (html) => html.replace(/<[^>]*>/g, ' '),
     };
@@ -61,29 +67,39 @@ Module._load = function loadKnowledgeGraphTestDependency(request, parent, isMain
   }
   if (request.endsWith('/components/HeaderSelectBar')) {
     return {
-      paragraphDescription: () => '',
-      parseHtmlToParagraphs: (html) => {
-        const paragraphs = [
-          { title: '', level: 0, path: '', description: html, autoSection: undefined },
-        ];
-        const ancestors = [];
-        for (const [index, match] of [
-          ...html.matchAll(/<h([1-6])[^>]*>(.*?)<\/h\1>/gi),
-        ].entries()) {
-          const level = Number(match[1]);
-          while (ancestors.length > 0 && ancestors.at(-1).level >= level) ancestors.pop();
-          const path = [ancestors.at(-1)?.path, `heading-${index}`].filter(Boolean).join(',');
-          paragraphs.push({
-            title: match[2].replace(/<[^>]*>/g, '').trim(),
-            level,
-            path,
-            header: match[0],
-            description: '',
-            autoSection: /data-section=["']([^"']+)["']/i.exec(match[0])?.[1],
-          });
-          ancestors.push({ level, path });
-        }
-        return paragraphs;
+      ParagraphUtil: {
+        ...ParagraphUtil,
+        paragraphDescription: () => '',
+        parseHtmlToParagraphs: (html) => {
+          const paragraphs = [
+            { title: '', level: 0, path: '', description: html, autoSection: undefined },
+          ];
+          const ancestors = [];
+          for (const [index, match] of [
+            ...html.matchAll(/<h([1-6])[^>]*>(.*?)<\/h\1>/gi),
+          ].entries()) {
+            const level = Number(match[1]);
+            while (ancestors.length > 0 && ancestors.at(-1).level >= level) ancestors.pop();
+            const section = /data-section=["']([^"']+)["']/i.exec(match[0])?.[1];
+            const path = [
+              ancestors.at(-1)?.path,
+              section ? Buffer.from(section).toString('base64') : '',
+              `heading-${index}`,
+            ]
+              .filter(Boolean)
+              .join(',');
+            paragraphs.push({
+              title: match[2].replace(/<[^>]*>/g, '').trim(),
+              level,
+              path,
+              header: match[0],
+              description: '',
+              autoSection: /data-section=["']([^"']+)["']/i.exec(match[0])?.[1],
+            });
+            ancestors.push({ level, path });
+          }
+          return paragraphs;
+        },
       },
     };
   }

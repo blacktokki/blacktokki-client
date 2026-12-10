@@ -1,10 +1,15 @@
 /* eslint @typescript-eslint/consistent-type-assertions: "off" */
+/* eslint-env node */
 const assert = require('node:assert/strict');
+const { btoa } = require('node:buffer');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
 const { compileFunction } = require('node:vm');
 const ts = require('typescript');
+
+const loadTs = require('../../inductiveTemplate/__tests__/loadTs.cjs');
+const { ParagraphUtil } = loadTs('../../components/HeaderSelectBar.tsx');
 
 let paragraphReads = 0;
 const dependencies = {
@@ -16,22 +21,22 @@ const dependencies = {
     findLists: () => [],
   },
   '../../components/HeaderSelectBar': {
-    parseHtmlToParagraphs: (html) => {
-      paragraphReads++;
-      return [
-        { title: '', path: '', level: 0, description: html },
-        ...[...html.matchAll(/<h3>(.*?)<\/h3>/g)].map((m) => ({
-          title: m[1],
-          path: btoa(m[1]),
-          level: 3,
-          description: 'body',
-        })),
-      ];
+    ParagraphUtil: {
+      ...ParagraphUtil,
+      parseHtmlToParagraphs: (html) => {
+        paragraphReads++;
+        return [
+          { title: '', path: '', level: 0, description: html },
+          ...[...html.matchAll(/<h3>(.*?)<\/h3>/g)].map((m) => ({
+            title: m[1],
+            path: btoa(m[1]),
+            level: 3,
+            description: 'body',
+          })),
+        ];
+      },
+      paragraphDescription: () => 'body',
     },
-    paragraphDescription: () => 'body',
-    base64Decode: atob,
-    paragraphByKey: (paragraph, key) =>
-      paragraph.title === key.paragraph && key.section === undefined,
   },
   '../../components/SearchBar': {
     getLinks: (pages) =>

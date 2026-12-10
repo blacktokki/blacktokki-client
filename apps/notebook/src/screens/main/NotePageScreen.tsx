@@ -15,11 +15,7 @@ import {
   NotePageSection,
   pageStyles,
 } from './NoteItemSections';
-import {
-  paragraphByKey,
-  paragraphDescription,
-  parseHtmlToParagraphs,
-} from '../../components/HeaderSelectBar';
+import { ParagraphUtil } from '../../components/HeaderSelectBar';
 import LoadingView from '../../components/LoadingView';
 import { ResponsiveSearchBar, toNoteParams } from '../../components/SearchBar';
 import StatusCard from '../../components/StatusCard';
@@ -78,12 +74,11 @@ export const NotePageScreen: React.FC = () => {
   };
 
   const paragraphs = useMemo(
-    () => parseHtmlToParagraphs(page?.description || ''),
+    () => ParagraphUtil.parseHtmlToParagraphs(page?.description || ''),
     [page?.description]
   );
   const paragraphItem = useMemo(
-    () =>
-      paragraphs.find((v) => paragraphByKey(v, paragraph ? { paragraph, section } : { paragraph })),
+    () => ParagraphUtil.findParagraphByKey(paragraphs, { paragraph, section }),
     [paragraphs, paragraph, section]
   );
   const [description, setDescription] = useState<string>();
@@ -95,7 +90,7 @@ export const NotePageScreen: React.FC = () => {
           : archive.description
         : paragraphItem
           ? fullParagraph
-            ? paragraphDescription(paragraphs, paragraphItem.path, true).trim()
+            ? ParagraphUtil.paragraphDescription(paragraphs, paragraphItem.path, true).trim()
             : paragraphItem?.description?.trim()
           : page?.description?.trim()
     );

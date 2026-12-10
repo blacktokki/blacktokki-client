@@ -16,11 +16,7 @@ import {
   buildParagraphPartOfAssignments,
   findConnectedParagraphIds,
 } from './utils/paragraphClassification';
-import {
-  Paragraph,
-  paragraphDescription,
-  parseHtmlToParagraphs,
-} from '../../components/HeaderSelectBar';
+import { Paragraph, ParagraphUtil } from '../../components/HeaderSelectBar';
 import { urlToNoteLink } from '../../components/SearchBar';
 import { useBoardPages } from '../../hooks/useBoardStorage';
 import { useNotePages } from '../../hooks/useNoteStorage';
@@ -36,7 +32,7 @@ function getNoteParagraphs(note: Content): Paragraph[] {
   const description = note.description ?? '';
   const cached = noteParagraphCache.get(note);
   if (cached?.description === description) return cached.paragraphs;
-  const paragraphs = parseHtmlToParagraphs(description);
+  const paragraphs = ParagraphUtil.parseHtmlToParagraphs(description);
   noteParagraphCache.set(note, { description, paragraphs });
   return paragraphs;
 }
@@ -323,7 +319,7 @@ export const useKnowledgeGraphData = (): KnowledgeGraphData & {
           const cardNodeId = `card:${col.id}:${stableKnowledgeGraphId(
             `${cp.path}:${cp.autoSection || ''}`
           )}`;
-          const cardDesc = paragraphDescription(paragraphs, cp.path, false).trim();
+          const cardDesc = ParagraphUtil.paragraphDescription(paragraphs, cp.path, false).trim();
 
           const cardParentHeader = findNearestParentHeader(paragraphs, cp);
 
@@ -596,10 +592,12 @@ export const useKnowledgeGraphData = (): KnowledgeGraphData & {
     for (const occurrence of knowledgeGraphLinkOccurrences) {
       // External links are connected to their own individuals above.
       if (!occurrence.target) continue;
+      const targetPage = notePageByTitle.get(occurrence.target.title);
       const targetNodeId = findKnowledgeGraphLinkTargetNodeId(
         nodesByTitle.get(occurrence.target.title) ?? [],
         titleToNodeMap,
-        occurrence.target
+        occurrence.target,
+        targetPage ? getParagraphs(targetPage) : []
       );
       if (!targetNodeId || occurrence.sourceNodeId === targetNodeId) continue;
 

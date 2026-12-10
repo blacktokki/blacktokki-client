@@ -2,7 +2,7 @@ import dayjs from 'dayjs';
 import { useMemo } from 'react';
 
 import { matchDateRange, paragraphsToDatePatterns, today } from './TimerTag';
-import { parseHtmlToParagraphs } from '../../components/HeaderSelectBar';
+import { ParagraphUtil } from '../../components/HeaderSelectBar';
 import { useNotePages } from '../../hooks/useNoteStorage';
 
 export default (date?: string) => {
@@ -13,7 +13,7 @@ export default (date?: string) => {
   const preData = useMemo(
     () =>
       notes.flatMap((v) =>
-        paragraphsToDatePatterns(v.title, parseHtmlToParagraphs(v?.description || ''))
+        paragraphsToDatePatterns(v.title, ParagraphUtil.parseHtmlToParagraphs(v?.description || ''))
       ),
     [notes]
   );

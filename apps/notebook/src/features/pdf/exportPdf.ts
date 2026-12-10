@@ -3,7 +3,7 @@ import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
 import sanitizeHtml from 'sanitize-html';
 
-import { paragraphDescription } from '../../components/HeaderSelectBar';
+import { ParagraphUtil } from '../../components/HeaderSelectBar';
 import { NoteSectionProps } from '../../hooks/useExtension';
 
 /** ADR-2603: Keep document formatting while removing active HTML from PDF output. */
@@ -111,7 +111,7 @@ export const exportPdf = async (
 
   const contentHtml = sanitizePdfHtml(
     props.path
-      ? paragraphDescription(props.paragraphs, props.path, true)
+      ? ParagraphUtil.paragraphDescription(props.paragraphs, props.path, true)
       : props.paragraphs.map((p) => (p.level === 0 ? '' : p.header) + p.description).join('')
   );
 

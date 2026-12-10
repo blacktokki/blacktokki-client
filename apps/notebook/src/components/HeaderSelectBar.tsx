@@ -21,13 +21,13 @@ const base64Encode = (str: string): string => {
   return btoa(binString);
 };
 
-export const base64Decode = (base64: string): string => {
+const base64Decode = (base64: string): string => {
   const binString = atob(base64);
   const bytes = Uint8Array.from(binString, (m) => m.charCodeAt(0));
   return new TextDecoder().decode(bytes);
 };
 
-export function parseHtmlToParagraphs(html: string): Paragraph[] {
+function parseHtmlToParagraphs(html: string): Paragraph[] {
   const parser = new DOMParser();
   const doc = parser.parseFromString(html, 'text/html');
 
@@ -120,8 +120,7 @@ export function parseHtmlToParagraphs(html: string): Paragraph[] {
   return result;
 }
 
-// paragraph utilities
-export const paragraphDescription = (paragraphs: Paragraph[], path: string, rootTitle: boolean) => {
+const paragraphDescription = (paragraphs: Paragraph[], path: string, rootTitle: boolean) => {
   return path
     ? paragraphs
         .filter((v) => v.path === path || v.path.startsWith(path + ','))
@@ -130,15 +129,52 @@ export const paragraphDescription = (paragraphs: Paragraph[], path: string, root
     : '';
 };
 
-export const paragraphByKey = (paragraph: Paragraph, key: ParagraphKey) => {
+/** Build a Markdown heading anchor, preserving each space and ASCII hyphens. */
+const ghParagraphId = (title: string) =>
+  title
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, '')
+    .replace(/ /g, '-');
+
+/** Match an existing note link or a GitHub-style anchor within the original ancestor path. */
+const paragraphByKey = (paragraph: Paragraph, key: ParagraphKey, allowGithubAnchor = true) => {
   const isTitleMatch =
     paragraph.title === key.paragraph ||
-    (key.paragraph !== undefined && cleanId(paragraph.title) === cleanId(key.paragraph));
+    (key.paragraph !== undefined &&
+      (cleanId(paragraph.title) === cleanId(key.paragraph) ||
+        (allowGithubAnchor && ghParagraphId(paragraph.title) === key.paragraph)));
 
   return (
     isTitleMatch &&
     (key.section === undefined || paragraph.path.includes(base64Encode(key.section) + ','))
   );
+};
+
+/** Preserve existing link destinations before falling back to GitHub-style anchors. */
+const findParagraphByKey = <T extends Paragraph>(
+  paragraphs: readonly T[],
+  key: Pick<ParagraphKey, 'paragraph' | 'section'>
+) => {
+  const { paragraph, section } = key;
+  if (paragraph === undefined) return undefined;
+  return (
+    paragraphs.find((item) => paragraphByKey(item, { paragraph, section }, false)) ||
+    paragraphs.find((item) => paragraphByKey(item, { paragraph, section }))
+  );
+};
+
+/** Compare original paragraph identities within the same document. */
+const isSameParagraph = (left: Paragraph | undefined, right: Paragraph) =>
+  left !== undefined && left.path === right.path && left.autoSection === right.autoSection;
+
+/** Shared paragraph parsing, selection and identity rules for all notebook views. */
+export const ParagraphUtil = {
+  parseHtmlToParagraphs,
+  paragraphDescription,
+  paragraphByKey,
+  findParagraphByKey,
+  isSameParagraph,
+  decodeParagraphPath: base64Decode,
 };
 
 export default function HeaderSelectBar(props: {

@@ -10,8 +10,8 @@
   },
   "dependencies": {
     "@blacktokki/core": "*",
-    "expo": "^57.0.31",
-    "expo-splash-screen": "~57.0.10",
+    "expo": "~57.0.34",
+    "expo-splash-screen": "~57.0.12",
     "expo-status-bar": "~57.0.1",
     "react": "*",
     "react-dom": "*",

@@ -1,17 +1,19 @@
 {
-  "version": 1,
   "skills": {
     "adr-skill": {
-      "source": "skillrecordings/adr-skill",
-      "sourceType": "github",
+      "commit": "2fc2269f83b0d17b2a134ae644a8c0a08cb19e07",
+      "computedHash": "b1534f229ca185e3814d6e78db07ec0d3126472c608a0f00388b4a7f80ace2c7",
       "skillPath": "skills/adr-skill/SKILL.md",
-      "computedHash": "403ce430eafefb5496db2ba32dfb9facdbd2f3fa6b57e717bff7640496b21216"
+      "source": "skillrecordings/adr-skill",
+      "sourceType": "github"
     },
     "harness-diagnostics": {
-      "source": "junh0328/harness-diagnostics",
-      "sourceType": "github",
+      "commit": "d594adb8fedce34b3838d63aa206c492eec8786c",
+      "computedHash": "8f4d27156ab9979280d9360411711a39ecbdfcedeefae792aeef8099826dc94b",
       "skillPath": "SKILL.md",
-      "computedHash": "18c32a72b2c5c8c22973322dfef1aa9c59476b8d41ab69c260a0254d97871965"
+      "source": "junh0328/harness-diagnostics",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

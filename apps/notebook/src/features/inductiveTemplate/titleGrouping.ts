@@ -1,8 +1,9 @@
 import DiffMatchPatch from 'diff-match-patch';
 
 import { ExampleNote } from './types';
+import { extractDates } from '../timeline/TimerTag';
 
-export type TitleNameGroup = { id: string; pattern: string; notes: ExampleNote[] };
+export type TitleNameGroup<T = ExampleNote> = { id: string; pattern: string; notes: T[] };
 export type TitleFolder = {
   id: string;
   name: string;
@@ -24,33 +25,53 @@ const slots: Record<PlaceholderKind, string> = {
 const slotKinds = new Map(
   Object.entries(slots).map(([kind, value]) => [value, kind as PlaceholderKind])
 );
-const date = /^(?:\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{4}년\s*\d{1,2}월\s*\d{1,2}일)$/;
+/** Stable boundaries keep typed values separate from neighboring text during diff alignment. */
+const atomMarkers = { date: '\u0003', number: '\u0004', text: '' };
+const atomEndMarkers = { date: '\u0005', number: '\u0006', text: '' };
 const number = /^\d+(?:\.\d+)?$/;
-const tokens =
-  /\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{4}년\s*\d{1,2}월\s*\d{1,2}일|\d+(?:\.\d+)?|[\s\S]/gu;
 const naturalOrder = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
 
-function nameGroups(
-  notes: ExampleNote[],
+/** Keep timeline dates and ranges atomic while comparing the remaining numbers and text. */
+function nameAtoms(name: string): Atom[] {
+  const atoms: Atom[] = [];
+  const appendText = (text: string) => {
+    for (const value of text.match(/\d+(?:\.\d+)?|[\s\S]/gu) || [])
+      atoms.push({ value, kind: number.test(value) ? 'number' : 'text' });
+  };
+  let position = 0;
+  for (const date of extractDates(name).sort((a, b) => a.index - b.index)) {
+    appendText(name.slice(position, date.index));
+    atoms.push({ value: date.text, kind: 'date' });
+    position = date.index + date.text.length;
+  }
+  appendText(name.slice(position));
+  return atoms;
+}
+
+/** Infer shared name patterns for note names or structurally corresponding paragraph headings. */
+export function nameGroups<T extends ExampleNote>(
+  notes: T[],
   path: string[],
-  names: PlaceholderNames
-): TitleNameGroup[] {
+  names: PlaceholderNames,
+  options: {
+    getName?: (note: T) => string;
+    sameStructure?: (left: T, right: T) => boolean;
+  } = {}
+): TitleNameGroup<T>[] {
+  const getName = options.getName || ((note: T) => note.title.split('/').at(-1)!);
   const atoms = new Map<string, Atom>();
   const codes = new Map<string, string>();
   const encode = (name: string) =>
-    (name.normalize('NFC').match(tokens) || [])
-      .map((value) => {
-        const key = value.toLocaleLowerCase();
+    nameAtoms(name.normalize('NFC'))
+      .map(({ value, kind }) => {
+        const key = kind + ':' + value.toLocaleLowerCase();
         let code = codes.get(key);
         if (!code) {
-          code = String.fromCharCode(codes.size + 3);
+          code = String.fromCharCode(codes.size + 7);
           codes.set(key, code);
-          atoms.set(code, {
-            value,
-            kind: date.test(value) ? 'date' : number.test(value) ? 'number' : 'text',
-          });
+          atoms.set(code, { value, kind });
         }
-        return code;
+        return atomMarkers[kind] + code + atomEndMarkers[kind];
       })
       .join('');
   const letterCount = (encoded: string) =>
@@ -62,13 +83,13 @@ function nameGroups(
     return kinds.every((kind) => kind === 'date')
       ? slots.date
       : kinds.every((kind) => kind === 'number')
-      ? slots.number
-      : slots.keyword;
+        ? slots.number
+        : slots.keyword;
   };
   const simplify = (pattern: string): string => {
     const parts = pattern.split(/([\u0000-\u0002])/);
     const shared = letterCount(pattern);
-    return parts
+    const simplified = parts
       .map((part, index) =>
         !slotKinds.has(part) &&
         letterCount(part) === 1 &&
@@ -78,7 +99,15 @@ function nameGroups(
           : part
       )
       .join('')
-      .replace(/[\u0000-\u0002]{2,}/g, slotFor);
+      .replace(/([\u0000-\u0002])\1+/g, '$1');
+    const spaces = [...atoms]
+      .filter(([, atom]) => atom.kind === 'text' && /^\s+$/.test(atom.value))
+      .map(([code]) => '\\u' + code.charCodeAt(0).toString(16).padStart(4, '0'))
+      .join('');
+    // Whitespace alone does not establish separate keyword fields; typed spans keep their boundaries.
+    return spaces
+      ? simplified.replace(new RegExp(`\u0002(?:[${spaces}]+\u0002)+`, 'g'), slots.keyword)
+      : simplified;
   };
   const shape = (encoded: string) =>
     [...encoded]
@@ -89,15 +118,24 @@ function nameGroups(
       .join('');
   const dmp = new DiffMatchPatch();
   dmp.Diff_Timeout = 0.02;
-  const groups: { encoded: string; shape: string; letters: number; notes: ExampleNote[] }[] = [];
-  const ordered = [...notes].sort((a, b) => naturalOrder(a.title, b.title));
+  const hasDate = (encoded: string) =>
+    [...encoded].some((code) => code === slots.date || atoms.get(code)?.kind === 'date');
+  const groups: { encoded: string; shape: string; letters: number; notes: T[] }[] = [];
+  const ordered = [...notes].sort(
+    (a, b) => naturalOrder(getName(a), getName(b)) || naturalOrder(a.title, b.title)
+  );
   for (const note of ordered) {
-    const encoded = encode(note.title.split('/').at(-1)!);
+    const encoded = encode(getName(note));
     const letters = letterCount(encoded);
     const noteShape = shape(encoded);
     let best: { index: number; pattern: string; score: number } | undefined;
     for (let index = 0; index < groups.length; index++) {
       const group = groups[index];
+      if (
+        options.sameStructure &&
+        !group.notes.every((other) => options.sameStructure!(other, note))
+      )
+        continue;
       const differences = dmp.diff_main(group.encoded, encoded, false);
       let pattern = '';
       let changing = '';
@@ -112,8 +150,15 @@ function nameGroups(
       pattern = simplify(pattern);
       const shared = letterCount(pattern);
       const sameShape = group.shape === noteShape;
-      const score = sameShape ? 1 : shared / Math.max(group.letters, letters, 1);
-      if ((sameShape || shared >= 2) && score >= 0.5 && (!best || score > best.score))
+      const datedStructure = !!options.sameStructure && hasDate(group.encoded) && hasDate(encoded);
+      const score = sameShape
+        ? 1
+        : Math.max(datedStructure ? 0.5 : 0, shared / Math.max(group.letters, letters, 1));
+      if (
+        (sameShape || shared >= 2 || datedStructure) &&
+        score >= 0.5 &&
+        (!best || score > best.score)
+      )
         best = { index, pattern, score };
     }
     if (best) {
@@ -127,8 +172,10 @@ function nameGroups(
   return groups
     .map((group) => {
       const used = new Map<PlaceholderKind, number>();
-      const sourceName = group.notes[0].title.split('/').at(-1)!.normalize('NFC');
-      const sourceAtoms = sourceName.match(tokens) || [];
+      const sourceName = getName(group.notes[0]).normalize('NFC');
+      const sourceAtoms = nameAtoms(sourceName).flatMap((atom) =>
+        atomMarkers[atom.kind] ? ['', atom.value, ''] : [atom.value]
+      );
       const sourceEncoded = encode(sourceName);
       let position = 0;
       const pattern = group.encoded
@@ -138,7 +185,7 @@ function nameGroups(
           if (!kind) {
             // Restore literal casing from its source span, rather than another occurrence of a letter.
             const index = sourceEncoded.indexOf(part, position);
-            if (index < 0) return [...part].map((code) => atoms.get(code)!.value).join('');
+            if (index < 0) return [...part].map((code) => atoms.get(code)?.value || '').join('');
             position = index + part.length;
             return sourceAtoms.slice(index, position).join('');
           }

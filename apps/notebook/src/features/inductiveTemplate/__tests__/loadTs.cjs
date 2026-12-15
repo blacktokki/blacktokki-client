@@ -25,6 +25,17 @@ module.exports = (relativePath, dependencies = {}) => {
       )
         return {};
     }
+    // Exercise TimerTag's real date parser without loading its native UI in Node.
+    if (
+      filename.endsWith(path.join('timeline', 'TimerTag.tsx')) &&
+      [
+        '@blacktokki/core',
+        '@blacktokki/editor',
+        'react-native',
+        '../../hooks/useNotebookTheme',
+      ].includes(request)
+    )
+      return {};
     if (request.startsWith('.')) {
       const target = ['.ts', '.tsx']
         .map((extension) => path.resolve(path.dirname(filename), request + extension))

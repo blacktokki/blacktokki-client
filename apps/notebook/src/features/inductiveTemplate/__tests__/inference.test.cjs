@@ -1,7 +1,11 @@
+const markdownIt = require('markdown-it');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const markdownIt = require('markdown-it');
+
 const loadTs = require('./loadTs.cjs');
+const { extractDates } = loadTs('../timeline/TimerTag.tsx');
+const { discoverTemplates } = loadTs('discovery.ts');
+const { nameGroups } = loadTs('titleGrouping.ts');
 const {
   extractStructure,
   inferTemplate,
@@ -141,10 +145,10 @@ test('decoration-only and numeric version headings keep their distinct identitie
   assert.equal(new Set(blocks.map((block) => block.id)).size, 3);
 });
 
-test('year and month sections become editable dates and reject invalid calendar periods', () => {
+test('timeline month sections and standalone dates become editable placeholders', () => {
   const sources = [
-    note('Annual one', '<h2>2025년</h2><h3>계획</h3><p><strong>2025-04</strong></p>'),
-    note('Annual two', '<h2>2026년</h2><h3>계획</h3><p><strong>2026년 5월</strong></p>'),
+    note('Annual one', '<h2>2025-04</h2><h3>계획</h3><p><strong>04/01</strong></p>'),
+    note('Annual two', '<h2>2026-05</h2><h3>계획</h3><p><strong>05/01</strong></p>'),
   ];
   const draft = inferTemplate(sources);
   assert.equal(
@@ -155,10 +159,87 @@ test('year and month sections become editable dates and reject invalid calendar 
   assert.match(markdown, /## \{\{ 날짜 \}\}/);
   assert.match(markdown, /\*\*\{\{ 날짜 \(2\) \}\}\*\*/);
   assert.doesNotMatch(markdown, /2025|2026|２０２６/);
-  const invalid = extractStructure(
-    note('Other', '<p>2026-13</p><p>2026년 0월</p><p>0000년</p><p>v2026.04</p>')
+  const unsupported = extractStructure(
+    note('Other', '<p>2026년</p><p>2026년 5월</p><p>0000년</p><p>v2026.04</p>')
   );
-  assert.ok(!invalid.some((block) => block.kind === 'date'));
+  assert.ok(!unsupported.some((block) => block.kind === 'date'));
+});
+
+test('standalone body date formats use the actual timeline parser', () => {
+  const cases = [
+    ['2026-11-25', true],
+    ['2026/11/25', true],
+    ['11/25', true],
+    ['2026-11', true],
+    ['2026-11-25/2026-11-26', true],
+    ['2026/11/25 ~ 2026/11/26', true],
+    ['11/25 ~ 11/26', true],
+    // Reuse the parser's current behavior, including its lack of calendar validation.
+    ['2026-02-30', true],
+    ['2026-13', true],
+    ['2026-1-5', false],
+    ['2026/1/5', false],
+    ['2026/11-25', false],
+    ['11-25', false],
+    ['2026년', false],
+    ['2026년 11월 25일', false],
+    ['2026. 1. 5.', false],
+  ];
+  for (const [label, supported] of cases) {
+    const matches = extractDates(label);
+    assert.equal(
+      matches.some((match) => match.index === 0 && match.text === label),
+      supported
+    );
+    const standalone = extractStructure(note('Example', `<h2>${label}</h2><p>${label}</p>`));
+    assert.equal(
+      standalone.filter((block) => block.kind === 'date').length,
+      supported ? 2 : 0,
+      label
+    );
+    const [topic] = extractStructure(note('Example', `<h2>${label} Private task</h2>`));
+    assert.equal(topic.kind, 'heading', label);
+    assert.equal(topic.headingPattern, undefined, 'One note cannot establish common heading text');
+  }
+  for (const label of ['Work 2026-11-25', '2026-11-25작업', '2026-11-25/작업']) {
+    const [block] = extractStructure(note('Example', `<h2>${label}</h2>`));
+    assert.equal(block.kind, 'heading', label);
+  }
+});
+
+test('complete timeline ranges stay in one date field and retain dated topic ancestry', () => {
+  const body = (range, topic) =>
+    `<h2>${range}</h2><h3>Plan</h3><h2>${range} ${topic}</h2><h3>Result</h3>`;
+  const draft = inferTemplate([
+    note('One', body('2026/11/25 ~ 2026/11/26', 'Private task')),
+    note('Two', body('2026-12-01/2026-12-02', 'Other task')),
+  ]);
+  const dates = draft.blocks.filter((block) => block.kind === 'date' || block.headingPattern);
+  assert.deepEqual(
+    dates.map((block) => !!block.headingPattern),
+    [false, true]
+  );
+  assert.ok(dates.every((block) => block.sources.length === 2));
+  assert.deepEqual(
+    draft.blocks
+      .filter((block) => block.kind === 'heading' && !block.headingPattern)
+      .map((block) => block.parentId),
+    dates.map((block) => block.id)
+  );
+  const markdown = renderTemplate(draft, commonBlockIds(draft), '날짜');
+  assert.match(markdown, /## \{\{ 날짜 \}\}\n\n### Plan/);
+  assert.match(markdown, /## \{\{ 날짜 \(2\) \}\} \{\{ Keyword \}\} task[\s\S]*### Result/);
+  assert.doesNotMatch(markdown, /2026|Private|Other task|~/);
+  const roundTrip = extractStructure({
+    title: '{{title}}',
+    description: new markdownIt().render(markdown),
+  });
+  assert.deepEqual(
+    roundTrip
+      .filter((block) => block.kind === 'date' || block.headingPattern)
+      .map((block) => !!block.headingPattern),
+    [false, true]
+  );
 });
 
 const tableBody = (value, extra = '') =>
@@ -212,8 +293,8 @@ test('keeps changing standalone dates between repeated scrum tables as separate 
   const body = (first, second) =>
     `<p><strong>${first}</strong></p>${table}<p><strong>${second}</strong></p>${table}`;
   const draft = inferTemplate([
-    note('Scrum/Week 1', body('05-25 월', '05-26 화')),
-    note('Scrum/Week 2', body('06-01 월', '06-02 화')),
+    note('Scrum/Week 1', body('05/25 월', '05/26 화')),
+    note('Scrum/Week 2', body('06/01 월', '06/02 화')),
   ]);
   const dates = draft.blocks.filter((block) => block.kind === 'date');
   assert.equal(dates.length, 2);
@@ -221,7 +302,7 @@ test('keeps changing standalone dates between repeated scrum tables as separate 
   const markdown = renderTemplate(draft, commonBlockIds(draft), '날짜');
   assert.match(markdown, /\*\*\{\{ 날짜 \}\}\*\*/);
   assert.match(markdown, /\*\*\{\{ 날짜 \(2\) \}\}\*\*/);
-  assert.doesNotMatch(markdown, /05-25|05-26|06-01|06-02|private task/);
+  assert.doesNotMatch(markdown, /05\/25|05\/26|06\/01|06\/02|private task/);
   const roundTrip = extractStructure({
     title: '{{title}}',
     description: new markdownIt().render(markdown),
@@ -237,8 +318,8 @@ test('date headings retain section ancestry while historical dates become placeh
   const body = (first, second) =>
     `<h2>${first}</h2><h3>Tasks</h3><ul><li>private first</li></ul><h2>${second}</h2><h3>Tasks</h3><ul><li>private second</li></ul>`;
   const draft = inferTemplate([
-    note('One', body('2026-05-25 (Mon)', '2026년 5월 26일 화요일')),
-    note('Two', body('2026-06-01 (Monday)', '2026년 6월 2일 화요일')),
+    note('One', body('2026-05-25 (Mon)', '2026/05/26 화요일')),
+    note('Two', body('2026-06-01 (Monday)', '2026/06/02 화요일')),
   ]);
   const markdown = renderTemplate(draft, commonBlockIds(draft));
   assert.match(markdown, /## \{\{ Date \}\}\n\n### Tasks/);
@@ -253,11 +334,11 @@ test('date headings retain section ancestry while historical dates become placeh
   );
 });
 
-test('date detection validates calendar labels and excludes prose, code and table cell values', () => {
+test('date detection follows timeline parsing and excludes prose, code and table cell values', () => {
   const structure = extractStructure(
     note(
       'Example',
-      '<p>02-29 목</p><p>2024/02/29 Thursday</p><p>6월 2일 화</p>' +
+      '<p>02/29 목</p><p>2024/02/29 Thursday</p><p>6월 2일 화</p>' +
         '<p>2026-02-29</p><p>02-30</p><p>13-25</p><p>Version 1.2</p><p>Release on 05-25 Monday</p>' +
         '<pre><code>2026-05-25</code></pre><p><code>2026-05-25</code></p>' +
         '<table><tr><th>Name</th><th>Date</th></tr><tr><td>Entry</td><td>2026-05-25</td></tr></table>'
@@ -467,4 +548,140 @@ test('validates portable paths and scopes local, online, notebooks and privacy i
     ]).size,
     5
   );
+});
+
+const headingRenderer = new markdownIt();
+const patternSection = (heading) =>
+  `<h2>${heading}</h2><p>Private summary</p><h3>Changes</h3><p>Secret changes</p>` +
+  '<h3>Validation</h3><p>Confidential result</p>';
+
+test('multiple changing topics retain a date field and one keyword span across repeated comparisons', () => {
+  const sources = [
+    '2030-04-08 정원 물주기 계획',
+    '2030-04-15 책장 정리 기록',
+    '2030-04-18 사진 모음 분류 결과 확인',
+  ].map((heading, index) => note(`Note ${index}`, patternSection(heading)));
+  const [template] = discoverTemplates(sources, '날짜');
+  assert.match(template.markdown, /## \{\{ 날짜 \}\} \{\{ Keyword \}\}\n/);
+  assert.doesNotMatch(template.markdown, /2030|정원|책장|사진|Keyword \(2\)/);
+  assert.equal(discoverTemplates([...sources].reverse(), '날짜')[0].markdown, template.markdown);
+});
+
+for (const [left, right, expected] of [
+  ['2026-11-25 주간 회의', '2026-12-02 주간 회의', '{{ 날짜 }} 주간 회의'],
+  ['주간 회의 (2026-11-25)', '주간 회의 (2026-12-02)', '주간 회의 ({{ 날짜 }})'],
+  ['보고서 고객A 버전1', '보고서 고객B 버전2', '보고서 고객{{ Keyword }} 버전{{ Number }}'],
+  ['작업 알파 결과', '작업 베타 결과', '작업 {{ Keyword }} 결과'],
+]) {
+  test(`discovers shared heading text: ${expected}`, () => {
+    const sources = [note('One', patternSection(left)), note('Two', patternSection(right))];
+    const before = JSON.stringify(sources);
+    const templates = discoverTemplates(sources, '날짜');
+    assert.equal(templates.length, 1);
+    const [template] = templates;
+    assert.ok(template.markdown.includes('## ' + expected));
+    assert.match(template.markdown, /### Changes[\s\S]*### Validation/);
+    assert.doesNotMatch(template.markdown, /Private|Secret|Confidential/);
+    assert.deepEqual(template.sourceTitles, ['One', 'Two']);
+    assert.equal(discoverTemplates([...sources].reverse(), '날짜')[0].markdown, template.markdown);
+    assert.equal(JSON.stringify(sources), before);
+  });
+}
+
+test('ranges in the middle of headings stay atomic and both date fields can be filled', () => {
+  const sources = [
+    note('One', patternSection('일정 2026/11/25 ~ 2026/11/26 확인 2026-11-27')),
+    note('Two', patternSection('일정 2026-12-01/2026-12-02 확인 2026-12-03')),
+  ];
+  const [template] = discoverTemplates(sources, '날짜');
+  assert.match(template.markdown, /## 일정 \{\{ 날짜 \}\} 확인 \{\{ 날짜 \(2\) \}\}/);
+  assert.doesNotMatch(template.markdown, /2026|~/);
+  const filled = fillTemplate(template.markdown, {
+    title: 'Three',
+    날짜: '12/10 ~ 12/11',
+    '날짜 (2)': '2026-12-12',
+    Content: 'New summary',
+    Changes: 'New change',
+    Validation: 'Passed',
+  });
+  assert.match(headingRenderer.render(filled), /<h2>일정 12\/10 ~ 12\/11 확인 2026-12-12<\/h2>/);
+  assert.match(filled, /New summary[\s\S]*New change[\s\S]*Passed/);
+  assert.equal(templateVariables(filled).length, 0);
+  const roundTrip = extractStructure({
+    title: '{{title}}',
+    description: headingRenderer.render(template.markdown),
+  });
+  assert.equal(roundTrip.filter((block) => block.headingPattern).length, 1);
+});
+
+test('repeated generalized headings keep separate inputs and their own descendants', () => {
+  const sources = [
+    note('One', patternSection('2026-11-25 회의') + patternSection('2026-11-26 회의')),
+    note('Two', patternSection('2026-12-01 회의') + patternSection('2026-12-02 회의')),
+  ];
+  const draft = inferTemplate(sources);
+  const headings = draft.blocks.filter((block) => block.headingPattern);
+  assert.equal(headings.length, 2);
+  assert.notEqual(headings[0].id, headings[1].id);
+  assert.deepEqual(
+    draft.blocks.filter((block) => block.label === 'Changes').map((block) => block.parentId),
+    headings.map((block) => block.id)
+  );
+  const markdown = renderTemplate(draft, commonBlockIds(draft));
+  assert.match(markdown, /## \{\{ Date \}\} 회의[\s\S]*## \{\{ Date \(2\) \}\} 회의/);
+  const variables = templateVariables(markdown);
+  assert.equal(new Set(variables).size, variables.length);
+});
+
+test('fixed heading text and values stay literal across notes with the same heading', () => {
+  const draft = inferTemplate([
+    note('One', patternSection('고객A 버전1')),
+    note('Two', patternSection('고객A 버전1')),
+  ]);
+  assert.ok(draft.blocks.every((block) => !block.headingPattern));
+  assert.match(renderTemplate(draft, commonBlockIds(draft)), /## 고객A 버전1/);
+});
+
+test('different parents, different child structures and leaf topics cannot establish heading patterns', () => {
+  const pairs = [
+    [
+      '<h2>Design</h2><h3>작업 알파 결과</h3><h4>Details</h4>',
+      '<h2>Validation</h2><h3>작업 베타 결과</h3><h4>Details</h4>',
+    ],
+    [
+      '<h2>2026-11-25 작업</h2><h3>Budget</h3><h3>Owners</h3>',
+      '<h2>2026-12-01 작업</h2><h3>Evidence</h3><h3>Conclusion</h3>',
+    ],
+    ['<h2>작업 알파 결과</h2><p>private</p>', '<h2>작업 베타 결과</h2><p>other</p>'],
+  ];
+  for (const [left, right] of pairs) {
+    const draft = inferTemplate([note('One', left), note('Two', right)]);
+    assert.ok(draft.blocks.every((block) => !block.headingPattern));
+  }
+  const fixed = patternSection('설계') + patternSection('검증');
+  const draft = inferTemplate([note('One', fixed), note('Two', fixed)]);
+  assert.ok(draft.blocks.every((block) => !block.headingPattern));
+  assert.match(renderTemplate(draft, commonBlockIds(draft)), /## 설계[\s\S]*## 검증/);
+});
+
+test('generic name comparisons use timeline date spans without splitting slash dates as paths', () => {
+  for (const [left, right] of [
+    ['2026-11', '2026-12'],
+    ['11/25', '12/01'],
+    ['2026/11/25 ~ 2026/11/26', '2026-12-01/2026-12-02'],
+    ['2026-02-30', '2026-02-31'],
+  ]) {
+    assert.equal(extractDates(left)[0].text, left);
+    const groups = nameGroups(
+      [
+        { title: 'One', label: `회의 (${left})` },
+        { title: 'Two', label: `회의 (${right})` },
+      ],
+      [],
+      { date: 'Date', number: 'Number', keyword: 'Keyword' },
+      { getName: (source) => source.label }
+    );
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].pattern, '회의 ({{ Date }})');
+  }
 });

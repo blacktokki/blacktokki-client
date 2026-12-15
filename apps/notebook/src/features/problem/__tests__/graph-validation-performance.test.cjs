@@ -18,7 +18,6 @@ const dependencies = {
   '@blacktokki/editor': {
     cleanHtml: (html) => html.replace(/<a[^>]*>.*?<\/a>/g, ''),
     toRaw: (html) => html.replace(/<[^>]*>/g, ''),
-    findLists: () => [],
   },
   '../../components/HeaderSelectBar': {
     ParagraphUtil: {

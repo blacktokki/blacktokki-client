@@ -1,3 +1,4 @@
+/* eslint-env node */
 const jsYaml = require('js-yaml');
 const assert = require('node:assert/strict');
 const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
@@ -6,6 +7,10 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const ts = require('typescript');
+
+const loadTs = require('../../inductiveTemplate/__tests__/loadTs.cjs');
+const { cleanId } = loadTs('../../../../../packages/blacktokki-editor/src/lib/dom.ts');
+const { ParagraphUtil } = loadTs('../../components/HeaderSelectBar.tsx');
 
 const output = mkdtempSync(path.join(tmpdir(), 'knowledge-graph-use-data-'));
 const knowledgeGraphDirectory = path.join(__dirname, '..');
@@ -54,7 +59,9 @@ Module._load = function loadKnowledgeGraphTestDependency(request, parent, isMain
   }
   if (request === '@blacktokki/editor') {
     return {
-      extractHtmlLinks: (html) => state.htmlLinks.get(html) || [],
+      cleanId,
+      extractHtmlLinks: (html) =>
+        state.htmlLinkParser ? state.htmlLinkParser(html) : state.htmlLinks.get(html) || [],
       toRaw: (html) => html.replace(/<[^>]*>/g, ' '),
     };
   }
@@ -75,29 +82,40 @@ Module._load = function loadKnowledgeGraphTestDependency(request, parent, isMain
   }
   if (request.endsWith('/components/HeaderSelectBar')) {
     return {
-      paragraphDescription: () => '',
-      parseHtmlToParagraphs: (html) => {
-        const paragraphs = [
-          { title: '', level: 0, path: '', description: html, autoSection: undefined },
-        ];
-        const ancestors = [];
-        for (const [index, match] of [
-          ...html.matchAll(/<h([1-6])[^>]*>(.*?)<\/h\1>/gi),
-        ].entries()) {
-          const level = Number(match[1]);
-          while (ancestors.length > 0 && ancestors.at(-1).level >= level) ancestors.pop();
-          const path = [ancestors.at(-1)?.path, `heading-${index}`].filter(Boolean).join(',');
-          paragraphs.push({
-            title: match[2].replace(/<[^>]*>/g, '').trim(),
-            level,
-            path,
-            header: match[0],
-            description: '',
-            autoSection: /data-section=["']([^"']+)["']/i.exec(match[0])?.[1],
-          });
-          ancestors.push({ level, path });
-        }
-        return paragraphs;
+      ParagraphUtil: {
+        ...ParagraphUtil,
+        paragraphDescription: () => '',
+        parseHtmlToParagraphs: (html) => {
+          if (state.paragraphParser) return state.paragraphParser(html);
+          const paragraphs = [
+            { title: '', level: 0, path: '', description: html, autoSection: undefined },
+          ];
+          const ancestors = [];
+          for (const [index, match] of [
+            ...html.matchAll(/<h([1-6])[^>]*>(.*?)<\/h\1>/gi),
+          ].entries()) {
+            const level = Number(match[1]);
+            while (ancestors.length > 0 && ancestors.at(-1).level >= level) ancestors.pop();
+            const section = /data-section=["']([^"']+)["']/i.exec(match[0])?.[1];
+            const path = [
+              ancestors.at(-1)?.path,
+              section ? Buffer.from(section).toString('base64') : '',
+              `heading-${index}`,
+            ]
+              .filter(Boolean)
+              .join(',');
+            paragraphs.push({
+              title: match[2].replace(/<[^>]*>/g, '').trim(),
+              level,
+              path,
+              header: match[0],
+              description: '',
+              autoSection: /data-section=["']([^"']+)["']/i.exec(match[0])?.[1],
+            });
+            ancestors.push({ level, path });
+          }
+          return paragraphs;
+        },
       },
     };
   }
@@ -802,6 +820,123 @@ test('uses raw relative Markdown links for references and retaining empty target
     state.noteLinkParser = undefined;
     state.htmlLinks = new Map();
     state.noteLinkTargets = new Map();
+  }
+});
+
+test('synthetic local Markdown creates connected source and target paragraphs and opens the target', async () => {
+  const domino = require('@mixmark-io/domino');
+  const editor = loadTs('../../../../../packages/blacktokki-editor/src/lib/dom.ts');
+  const { renderer } = loadTs('../../../../../packages/blacktokki-editor/src/lib/markdown.ts');
+  const { readContentsFromDir } = loadTs('../../services/storage/fsHelper.ts', {
+    '@blacktokki/editor': { toHtml: renderer },
+  });
+  const { compileFunction } = require('node:vm');
+  const sourceRoot = path.resolve(knowledgeGraphDirectory, '../..');
+  const loadFunctions = (filename, names) => {
+    const source = ts.createSourceFile(
+      filename,
+      readFileSync(path.join(sourceRoot, filename), 'utf8'),
+      ts.ScriptTarget.ES2022,
+      true,
+      ts.ScriptKind.TSX
+    );
+    const declarations = source.statements.filter((node) =>
+      ts.isFunctionDeclaration(node)
+        ? names.includes(node.name?.text)
+        : ts.isVariableStatement(node) &&
+          node.declarationList.declarations.some((declaration) =>
+            names.includes(declaration.name.getText(source))
+          )
+    );
+    const exports = {};
+    const js = ts.transpileModule(declarations.map((node) => node.getText(source)).join('\n'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    compileFunction(js, ['exports', 'cleanId'])(exports, editor.cleanId);
+    return exports;
+  };
+  const { urlToNoteLink } = loadFunctions('components/SearchBar.tsx', [
+    'toNoteParams',
+    'urlToNoteLink',
+  ]);
+  const targetTitle = '2030-04-08 UI 색상 예시 확인 (완료)';
+  const href = '../server/entry__ITEM-2.md#2030-04-08-ui-색상-예시-확인-완료';
+  const directory = (children) => ({
+    kind: 'directory',
+    async *entries() {
+      for (const [name, content] of Object.entries(children)) {
+        yield [
+          name,
+          typeof content === 'string'
+            ? {
+                kind: 'file',
+                getFile: async () => ({
+                  text: async () => content,
+                  lastModified: 1000,
+                  size: Buffer.byteLength(content),
+                }),
+              }
+            : directory(content),
+        ];
+      }
+    },
+  });
+  const previous = { DOMParser: global.DOMParser, Node: global.Node, location: global.location };
+  global.location = { origin: 'https://notebook.test', href: 'https://notebook.test/Home' };
+  global.Node = domino.createWindow('').Node;
+  global.DOMParser = class {
+    parseFromString(html) {
+      return domino.createWindow(html, global.location.href).document;
+    }
+  };
+  try {
+    state.boardPages = [];
+    state.problemData = [];
+    state.notePages = await readContentsFromDir(
+      directory({
+        journal: {
+          client: {
+            'entry__ITEM-1.md':
+              '# Journal: entry/ITEM-1\n\n## 2030-04-09 예시 기록\n\n' +
+              `[검증 결과](${href})\n\n### 변경 사항\n\n수정\n\n### 검증 결과\n\n통과`,
+          },
+          server: {
+            'entry__ITEM-2.md':
+              '# Journal: entry/ITEM-2\n\n## ' +
+              targetTitle +
+              '\n\n대상 내용\n\n### 변경 사항\n\n수정\n\n### 검증 결과\n\n통과',
+          },
+        },
+      }),
+      'NOTE',
+      701
+    );
+    state.htmlLinkParser = editor.extractHtmlLinks;
+    state.paragraphParser = ParagraphUtil.parseHtmlToParagraphs;
+    state.noteLinkParser = urlToNoteLink;
+    const graph = useKnowledgeGraphData();
+    const source = graph.nodes.find((node) => node.name === '2030-04-09 예시 기록');
+    const target = graph.nodes.find((node) => node.name === targetTitle);
+    assert.equal(source.instanceKind, 'CONNECTED_PARAGRAPH');
+    assert.equal(target.instanceKind, 'CONNECTED_PARAGRAPH');
+    assert.ok(
+      graph.edges.some(
+        (edge) =>
+          edge.type === 'REFERENCES' && edge.source === source.id && edge.target === target.id
+      )
+    );
+    const params = urlToNoteLink(href, source.noteTitle);
+    assert.equal(params.title, target.noteTitle);
+    assert.equal(ParagraphUtil.paragraphByKey(target.paragraph, params), true);
+    assert.equal(
+      ParagraphUtil.paragraphByKey(target.paragraph, { ...params, paragraph: '없는 문단' }),
+      false
+    );
+  } finally {
+    Object.assign(global, previous);
+    state.htmlLinkParser = undefined;
+    state.paragraphParser = undefined;
+    state.noteLinkParser = undefined;
   }
 });
 

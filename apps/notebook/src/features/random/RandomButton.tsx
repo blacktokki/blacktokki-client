@@ -4,7 +4,7 @@ import React from 'react';
 import { TouchableOpacity } from 'react-native';
 import Icon from 'react-native-vector-icons/FontAwesome';
 
-import { parseHtmlToParagraphs } from '../../components/HeaderSelectBar';
+import { ParagraphUtil } from '../../components/HeaderSelectBar';
 import { toNoteParams } from '../../components/SearchBar';
 import { useNotePages } from '../../hooks/useNoteStorage';
 import { useNotebookTheme } from '../../hooks/useNotebookTheme';
@@ -21,7 +21,7 @@ export default () => {
         style={commonStyles.searchButton}
         onPress={() => {
           const page = randomPages[Math.floor(Math.random() * randomPages.length)];
-          const paragraphs = parseHtmlToParagraphs(page.description || '');
+          const paragraphs = ParagraphUtil.parseHtmlToParagraphs(page.description || '');
           const paragraph = paragraphs[Math.floor(Math.random() * paragraphs.length)].title;
           navigation.push(
             'NotePage',

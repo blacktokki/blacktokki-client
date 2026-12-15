@@ -2,12 +2,7 @@ import { useAuthContext } from '@blacktokki/account';
 import { cleanHtml, findLists, toRaw } from '@blacktokki/editor';
 import { useEffect, useRef, useState } from 'react';
 
-import {
-  base64Decode,
-  paragraphByKey,
-  paragraphDescription,
-  parseHtmlToParagraphs,
-} from '../../components/HeaderSelectBar';
+import { ParagraphUtil } from '../../components/HeaderSelectBar';
 import { getLinks, titleFormat } from '../../components/SearchBar';
 import { useBoardPages } from '../../hooks/useBoardStorage';
 import { KeywordContent } from '../../hooks/useKeywordStorage';
@@ -121,13 +116,15 @@ const getDataLinear = (page: Content) => {
   }
   const record: ProblemItem[] = [];
   // empty contents
-  const paragraphs = parseHtmlToParagraphs(page.description || '');
+  const paragraphs = ParagraphUtil.parseHtmlToParagraphs(page.description || '');
   const lists = paragraphs
     .map((v) => ({ ...v, lists: findLists(v.description) }))
     .filter((v) => v.lists.length > 0);
   paragraphs
     .filter(
-      (v) => v.level !== 0 && trim(paragraphDescription(paragraphs, v.path, false)).length === 0
+      (v) =>
+        v.level !== 0 &&
+        trim(ParagraphUtil.paragraphDescription(paragraphs, v.path, false)).length === 0
     )
     .forEach((v) =>
       record.push([page.title, v.level === 0 ? undefined : v.path, 'Empty paragraph'])
@@ -186,6 +183,16 @@ const getDataLinear = (page: Content) => {
     ]);
   }
   const links = getLinks([page], true).filter((v) => v.type === '_NOTELINK');
+  links
+    .filter(
+      (link) =>
+        link.title === page.title &&
+        link.paragraph !== undefined &&
+        !ParagraphUtil.findParagraphByKey(paragraphs, link)
+    )
+    .forEach((link) =>
+      record.push([page.title, undefined, `Unknown paragraph link(${titleFormat(link)})`])
+    );
   const splitTitle = getSplitTitle(page.title);
   const parentTitle = page.description && splitTitle.length === 2 ? splitTitle[0] : undefined;
   const raw = toRaw(cleanHtml(page.description || '', true, true, false));
@@ -227,8 +234,9 @@ const getDataMatrix = (
       .filter(
         (link) =>
           link.paragraph !== undefined &&
-          parseHtmlToParagraphs(description).find(
-            (v2) => v2.title === link.paragraph && paragraphByKey(v2, link)
+          ParagraphUtil.findParagraphByKey(
+            ParagraphUtil.parseHtmlToParagraphs(description),
+            link
           ) === undefined
       )
       .forEach((link) => {
@@ -376,7 +384,7 @@ export const getData = (
       } else {
         const paragraph = path
           ?.split(',')
-          .map((v) => base64Decode(v))
+          .map((v) => ParagraphUtil.decodeParagraphPath(v))
           .reverse()[0];
         records.push({ title, path, paragraph, subtitles: [subtitle] });
       }
@@ -402,7 +410,7 @@ export const getValidationData = (pages: Content[], boards: Content[]) => {
       }
     }
   }
-  const paragraphCache = new Map<string, ReturnType<typeof parseHtmlToParagraphs>>();
+  const paragraphCache = new Map<string, ReturnType<typeof ParagraphUtil.parseHtmlToParagraphs>>();
   const records: { title: string; paragraph?: string; subtitles: string[] }[] = [];
   const recordsByTitle = new Map<string, (typeof records)[number]>();
   const addSubtitles = (title: string, subtitles: string[]) => {
@@ -430,7 +438,7 @@ export const getValidationData = (pages: Content[], boards: Content[]) => {
       missingTargetCounts.set(parentTitle, (missingTargetCounts.get(parentTitle) ?? 0) + 1);
     }
     for (const link of links) {
-      if (link.title === page.title) continue;
+      if (link.title === page.title && link.paragraph === undefined) continue;
       const target = pageByTitle.get(link.title);
       if (!target && boardTitles.has(link.title)) continue;
       if (!target?.description) {
@@ -444,14 +452,10 @@ export const getValidationData = (pages: Content[], boards: Content[]) => {
       } else if (link.paragraph !== undefined) {
         let paragraphs = paragraphCache.get(target.title);
         if (!paragraphs) {
-          paragraphs = parseHtmlToParagraphs(target.description);
+          paragraphs = ParagraphUtil.parseHtmlToParagraphs(target.description);
           paragraphCache.set(target.title, paragraphs);
         }
-        if (
-          !paragraphs.some(
-            (paragraph) => paragraph.title === link.paragraph && paragraphByKey(paragraph, link)
-          )
-        ) {
+        if (!ParagraphUtil.findParagraphByKey(paragraphs, link)) {
           subtitles.push(`Unknown paragraph link(${titleFormat(link)})`);
         }
       }

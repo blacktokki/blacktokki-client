@@ -1,3 +1,4 @@
+/* eslint-env node */
 const { existsSync, readFileSync } = require('node:fs');
 const Module = require('node:module');
 const path = require('node:path');
@@ -11,6 +12,19 @@ module.exports = (relativePath, dependencies = {}) => {
   const originalRequire = loaded.require.bind(loaded);
   loaded.require = (request) => {
     if (Object.hasOwn(dependencies, request)) return dependencies[request];
+    if (filename.endsWith(path.join('components', 'HeaderSelectBar.tsx'))) {
+      if (request === '@blacktokki/editor')
+        return module.exports('../../../../../packages/blacktokki-editor/src/lib/dom.ts');
+      if (request === 'react-native') return { StyleSheet: { create: (styles) => styles } };
+      if (
+        [
+          '@blacktokki/core',
+          'react-native-vector-icons/FontAwesome',
+          '../hooks/useNotebookTheme',
+        ].includes(request)
+      )
+        return {};
+    }
     if (request.startsWith('.')) {
       const target = ['.ts', '.tsx']
         .map((extension) => path.resolve(path.dirname(filename), request + extension))

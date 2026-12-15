@@ -8,11 +8,7 @@ import { View, Text, TouchableOpacity, Alert, StyleProp, ViewStyle } from 'react
 import Icon2 from 'react-native-vector-icons/MaterialCommunityIcons';
 
 import { getPageContainerStyle, getPageSectionStyle } from './NoteItemSections';
-import {
-  paragraphByKey,
-  paragraphDescription,
-  parseHtmlToParagraphs,
-} from '../../components/HeaderSelectBar';
+import { ParagraphUtil } from '../../components/HeaderSelectBar';
 import {
   getFilteredPages,
   titleFormat,
@@ -251,8 +247,8 @@ export const EditPageScreen: React.FC = () => {
 
     // 문단 편집 모드라면 전체 HTML에 병합하는 과정 필요
     if (paragraph && page?.description) {
-      const paragraphs = parseHtmlToParagraphs(page.description);
-      const targetItem = paragraphs.find((v) => paragraphByKey(v, { paragraph, section }));
+      const paragraphs = ParagraphUtil.parseHtmlToParagraphs(page.description);
+      const targetItem = ParagraphUtil.findParagraphByKey(paragraphs, { paragraph, section });
 
       if (targetItem) {
         const targetPath = targetItem.path;
@@ -315,11 +311,15 @@ export const EditPageScreen: React.FC = () => {
       let initialContent = page.description;
 
       if (paragraph) {
-        const paragraphs = parseHtmlToParagraphs(page.description);
-        const targetItem = paragraphs.find((v) => paragraphByKey(v, { paragraph, section }));
+        const paragraphs = ParagraphUtil.parseHtmlToParagraphs(page.description);
+        const targetItem = ParagraphUtil.findParagraphByKey(paragraphs, { paragraph, section });
 
         if (targetItem) {
-          const extractedContent = paragraphDescription(paragraphs, targetItem.path, true);
+          const extractedContent = ParagraphUtil.paragraphDescription(
+            paragraphs,
+            targetItem.path,
+            true
+          );
 
           initialContent = extractedContent;
         }

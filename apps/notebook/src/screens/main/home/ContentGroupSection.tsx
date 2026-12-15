@@ -6,7 +6,7 @@ import { List, TouchableRipple, Badge } from 'react-native-paper';
 import Icon2 from 'react-native-vector-icons/FontAwesome';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 
-import { parseHtmlToParagraphs } from '../../../components/HeaderSelectBar';
+import { ParagraphUtil } from '../../../components/HeaderSelectBar';
 import { useBoardPages } from '../../../hooks/useBoardStorage';
 import { useNotePages, getSplitTitle, useSnapshotPages } from '../../../hooks/useNoteStorage';
 import { useNotebookTheme } from '../../../hooks/useNotebookTheme';
@@ -152,7 +152,7 @@ export const getBoardStatsList = (boards: Content[], allPages: Content[]) => {
       let updated = board.updated;
 
       noteColumns.forEach((page) => {
-        const paragraphs = parseHtmlToParagraphs(page.description || '');
+        const paragraphs = ParagraphUtil.parseHtmlToParagraphs(page.description || '');
         const cards = paragraphs.filter((p) => p.level === headerLevel);
         totalCardCount += cards.length;
 
@@ -347,7 +347,7 @@ const ContentGroupSection = (props: Props) => {
   const tocList = useMemo(
     () =>
       props.type === 'TOC' && lastTab?.description
-        ? parseHtmlToParagraphs(lastTab.description).filter((p) => p.level > 0)
+        ? ParagraphUtil.parseHtmlToParagraphs(lastTab.description).filter((p) => p.level > 0)
         : [],
     [props.type, lastTab]
   );

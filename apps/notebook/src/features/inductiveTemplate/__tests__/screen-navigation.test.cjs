@@ -1121,12 +1121,14 @@ test('source boards retain exact note paths, Scrum rows and paragraph moves with
     '../../../components/Board': 'Board',
     '../../../components/StatusCard': 'StatusCard',
     '../../../components/HeaderSelectBar': {
-      parseHtmlToParagraphs: (html) => {
-        assert.ok(parsed.has(html), `Unexpected source: ${html}`);
-        return parsed.get(html);
+      ParagraphUtil: {
+        parseHtmlToParagraphs: (html) => {
+          assert.ok(parsed.has(html), `Unexpected source: ${html}`);
+          return parsed.get(html);
+        },
+        paragraphDescription: (paragraphs, path) =>
+          paragraphs.find((p) => p.path === path)?.description || '',
       },
-      paragraphDescription: (paragraphs, path) =>
-        paragraphs.find((p) => p.path === path)?.description || '',
     },
     '../../../components/SearchBar': {
       toNoteParams: (title, paragraph, section) => ({ title, paragraph, section }),

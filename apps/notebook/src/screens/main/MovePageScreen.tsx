@@ -15,7 +15,7 @@ import {
 import Icon from 'react-native-vector-icons/FontAwesome';
 
 import ChangedBlock, { ChangedItem } from '../../components/ChangedBlock';
-import { paragraphByKey, parseHtmlToParagraphs } from '../../components/HeaderSelectBar';
+import { ParagraphUtil } from '../../components/HeaderSelectBar';
 import { SearchBar, titleFormat, urlToNoteLink } from '../../components/SearchBar';
 import {
   useCreateOrUpdatePage,
@@ -278,10 +278,8 @@ export const MovePageScreen: React.FC = () => {
   const moveMutation = useMovePage();
   const mutation = useCreateOrUpdatePage();
 
-  const paragraphs = parseHtmlToParagraphs(page?.description || '');
-  const paragraphItem = paragraphs.find((v) =>
-    paragraphByKey(v, paragraph ? { paragraph, section } : { paragraph })
-  );
+  const paragraphs = ParagraphUtil.parseHtmlToParagraphs(page?.description || '');
+  const paragraphItem = ParagraphUtil.findParagraphByKey(paragraphs, { paragraph, section });
   const path = paragraphItem?.path || '';
 
   const subNotes = useMemo(

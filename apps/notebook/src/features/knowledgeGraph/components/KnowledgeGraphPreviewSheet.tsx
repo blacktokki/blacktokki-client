@@ -3,7 +3,7 @@ import React from 'react';
 import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import Icon from 'react-native-vector-icons/FontAwesome';
 
-import { parseHtmlToParagraphs } from '../../../components/HeaderSelectBar';
+import { ParagraphUtil } from '../../../components/HeaderSelectBar';
 import { useNotebookTheme } from '../../../hooks/useNotebookTheme';
 import { useUsageMode } from '../../../hooks/useUsageMode';
 import { TemplateGraphDetails } from '../inductiveTemplate/TemplateGraphDetails';
@@ -87,7 +87,7 @@ export const KnowledgeGraphPreviewSheet: React.FC<KnowledgeGraphPreviewSheetProp
 
   const cardSections = React.useMemo(() => {
     if (node.role !== 'INSTANCE' || node.instanceKind !== 'CARD' || !node.description) return [];
-    const paragraphs = parseHtmlToParagraphs(node.description);
+    const paragraphs = ParagraphUtil.parseHtmlToParagraphs(node.description);
     return paragraphs.filter(
       (p) => p.level > (node.paragraph?.level ?? 0) && p.title.trim().length > 0
     );

@@ -17,8 +17,6 @@ git clone https://github.com/blacktokki/blacktokki-client.git
 cd blacktokki-client
 yarn
 yarn build
-# 에이전트 스킬 설치
-yarn install:agents
 ```
 
 ## Usage

@@ -5,7 +5,6 @@
     "node": ">=24.3.0"
   },
   "scripts": {
-    "install:agents": "node .agents/skills/setup.js",
     "build": "yarn workspaces run build",
     "test": "yarn workspaces run test",
     "expo-blank": "yarn workspace @blacktokki/expo-blank",

@@ -60,3 +60,12 @@ xcuserdata
 **/public/editor*
 **/template/tinymce*
 **/script.md
+
+# Blacktokki Agent Plugin
+/.agents/skills/adr-skill/
+/.agents/skills/harness-diagnostics/
+/.agents/skills/open-code-review-delegate/
+/.agents/skills/software-architecture/
+/.agents/skills/.install-*/
+/.agents/plugins/blacktokki-agent-plugin/data/worklogs/
+/.agents/plugins/blacktokki-agent-plugin/data/metric/
